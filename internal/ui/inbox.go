@@ -27,9 +27,11 @@ var reasonLabels = map[string]string{
 }
 
 type inboxModel struct {
-	deps    Deps
-	items   []github.Notification // sorted by group, then newest first
+	deps  Deps
+	items []github.Notification // sorted by group, then newest first
+	// cursor.pos indexes items; cursor.offset counts lines, group headers included.
 	cursor  listCursor
+	height  int // rows of the screen body, set by resize
 	loading bool
 	err     error
 }
@@ -63,7 +65,53 @@ func (m inboxModel) threadAction(id string, done bool) tea.Cmd {
 	}
 }
 
+// resize records the body height so scrolling keeps its viewport between frames.
+func (m inboxModel) resize(height int) inboxModel {
+	m.height = height
+	m.cursor.offset = m.windowStart(m.visibleRows())
+	return m
+}
+
+// visibleRows is how many lines of the grouped list fit in the panel.
+func (m inboxModel) visibleRows() int {
+	return listRows(m.height, 0)
+}
+
+// selectedLine is the selected item's line in the grouped list and whether it is the first
+// item of its group, right below the group's header.
+func (m inboxModel) selectedLine() (line int, firstOfGroup bool) {
+	if len(m.items) == 0 {
+		return 0, false
+	}
+	headers, group := 0, ""
+	for _, n := range m.items[:m.cursor.pos+1] {
+		firstOfGroup = groupOf(n.Reason) != group
+		if firstOfGroup {
+			group = groupOf(n.Reason)
+			headers++
+		}
+	}
+	return m.cursor.pos + headers, firstOfGroup
+}
+
+// windowStart is the first line shown in rows lines: the selection stays visible, together
+// with its group header when it is the group's first item.
+func (m inboxModel) windowStart(rows int) int {
+	line, firstOfGroup := m.selectedLine()
+	offset := scrollOffset(m.cursor.offset, line, rows)
+	if firstOfGroup && rows > 1 {
+		offset = min(offset, line-1)
+	}
+	return offset
+}
+
 func (m inboxModel) Update(msg tea.Msg) (inboxModel, tea.Cmd) {
+	m, cmd := m.update(msg)
+	m.cursor.offset = m.windowStart(m.visibleRows())
+	return m, cmd
+}
+
+func (m inboxModel) update(msg tea.Msg) (inboxModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case inboxLoadedMsg:
 		m.loading, m.err = false, msg.err
@@ -102,7 +150,7 @@ func (m inboxModel) applyThreadAction(msg threadActionMsg) (inboxModel, tea.Cmd)
 }
 
 func (m inboxModel) handleKey(key string) (inboxModel, tea.Cmd) {
-	if m.cursor.handleKey(key, len(m.items), 10) {
+	if m.cursor.handleKey(key, len(m.items), m.visibleRows()) {
 		return m, nil
 	}
 	if key == "R" {
@@ -165,16 +213,7 @@ func (m inboxModel) content(width, height int) string {
 		return emptyState("Inbox zero. Nothing needs you right now.")
 	}
 	lines := m.renderLines(width)
-	// Keep the selected row visible: find its line and scroll a window of lines around it.
-	selectedLine := 0
-	for i, l := range lines {
-		if l.item == m.cursor.pos {
-			selectedLine = i
-			break
-		}
-	}
-	lc := listCursor{pos: selectedLine, offset: m.cursor.offset}
-	start := lc.window(height)
+	start := m.windowStart(height) // the offset is kept in Update; this only guards a stale height
 	end := min(start+height, len(lines))
 	out := make([]string, 0, end-start)
 	for _, l := range lines[start:end] {

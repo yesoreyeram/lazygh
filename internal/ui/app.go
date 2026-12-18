@@ -64,15 +64,16 @@ func New(deps Deps, version string) App {
 	cmd.Prompt = ":"
 	cmd.Placeholder = "inbox, prs, runs [owner/repo], quit"
 	cmd.CharLimit = 160
-	return App{
+	a := App{
 		deps:    deps,
 		version: version,
 		width:   100,
 		height:  30,
-		inbox:   newInbox(deps),
-		prs:     newPRs(deps),
 		command: cmd,
 	}
+	a.inbox = newInbox(deps).resize(a.bodyHeight())
+	a.prs = newPRs(deps).resize(a.bodyHeight())
+	return a
 }
 
 func (a App) Init() tea.Cmd {
@@ -97,6 +98,10 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.hasReview {
 			a.review = a.review.resize(a.width, a.bodyHeight())
 		}
+		a.inbox = a.inbox.resize(a.bodyHeight())
+		a.prs = a.prs.resize(a.bodyHeight())
+		a.runs = a.runs.resize(a.bodyHeight())
+		a.jobs = a.jobs.resize(a.bodyHeight())
 		a.log = a.log.resize(a.bodyHeight())
 		return a, nil
 	case viewerLoadedMsg:
@@ -117,7 +122,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.runs, cmd = a.runs.Update(msg)
 		return a, cmd
 	case openJobsMsg:
-		a.jobs = newJobs(a.deps, msg.run)
+		a.jobs = newJobs(a.deps, msg.run).resize(a.bodyHeight())
 		a.screen, a.status = screenJobs, ""
 		return a, a.jobs.load()
 	case jobsLoadedMsg:
@@ -174,6 +179,7 @@ func (a App) handleViewer(msg viewerLoadedMsg) (tea.Model, tea.Cmd) {
 	a.login = msg.viewer.Login
 	granted := a.deps.Client.Scopes()
 	a.prs.publicOnly = len(granted) > 0 && !auth.HasScope(granted, "repo")
+	a.prs = a.prs.resize(a.bodyHeight()) // the scope note takes a row
 	if missing := auth.MissingScopes(granted); len(missing) > 0 {
 		a.status = fmt.Sprintf("Token is missing scopes: %s. Run gh auth refresh -s %s",
 			strings.Join(missing, ", "), strings.Join(missing, ","))
@@ -339,7 +345,7 @@ func (a App) openRuns(arg string) (tea.Model, tea.Cmd) {
 	if !a.onActionsScreen() {
 		a.runsBack = a.screen
 	}
-	a.runs = newRuns(a.deps, target)
+	a.runs = newRuns(a.deps, target).resize(a.bodyHeight())
 	a.screen = screenRuns
 	a.status = ""
 	return a, a.runs.load()

@@ -37,6 +37,7 @@ type runsModel struct {
 	target  runsTarget
 	items   []github.WorkflowRun
 	cursor  listCursor
+	height  int // rows of the screen body, set by resize
 	loading bool
 	loaded  bool
 	err     error
@@ -64,7 +65,25 @@ func (m runsModel) load() tea.Cmd {
 	}
 }
 
+// resize records the body height so scrolling keeps its viewport between frames.
+func (m runsModel) resize(height int) runsModel {
+	m.height = height
+	m.cursor.window(m.visibleRows())
+	return m
+}
+
+// visibleRows is how many runs fit under the column header.
+func (m runsModel) visibleRows() int {
+	return listRows(m.height, 1)
+}
+
 func (m runsModel) Update(msg tea.Msg) (runsModel, tea.Cmd) {
+	m, cmd := m.update(msg)
+	m.cursor.window(m.visibleRows())
+	return m, cmd
+}
+
+func (m runsModel) update(msg tea.Msg) (runsModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case runsLoadedMsg:
 		if !m.target.sameAs(msg.target) {
@@ -85,7 +104,7 @@ func (m runsModel) Update(msg tea.Msg) (runsModel, tea.Cmd) {
 }
 
 func (m runsModel) handleKey(key string) (runsModel, tea.Cmd) {
-	if m.cursor.handleKey(key, len(m.items), 10) {
+	if m.cursor.handleKey(key, len(m.items), m.visibleRows()) {
 		return m, nil
 	}
 	switch key {
@@ -142,7 +161,8 @@ func (m runsModel) content(width, height int) string {
 	}
 	titles, widths := runColumns(width - 2)
 	lines := []string{" " + theme.Muted.Render(columns(width-2, titles, widths))}
-	start := m.cursor.window(height - 1)
+	cursor := m.cursor // the offset is kept in Update; this only guards a stale height
+	start := cursor.window(height - 1)
 	end := min(start+height-1, len(m.items))
 	for i := start; i < end; i++ {
 		row := columns(width-2, m.runCells(m.items[i], len(titles)), widths)

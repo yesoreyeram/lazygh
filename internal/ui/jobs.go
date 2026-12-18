@@ -27,6 +27,7 @@ type jobsModel struct {
 	jobs    []github.WorkflowJob
 	rows    []jobRow
 	cursor  listCursor
+	height  int // rows of the screen body, set by resize
 	loading bool
 	loaded  bool
 	err     error
@@ -46,7 +47,25 @@ func (m jobsModel) load() tea.Cmd {
 	}
 }
 
+// resize records the body height so scrolling keeps its viewport between frames.
+func (m jobsModel) resize(height int) jobsModel {
+	m.height = height
+	m.cursor.window(m.visibleRows())
+	return m
+}
+
+// visibleRows is how many job and step rows fit under the column header.
+func (m jobsModel) visibleRows() int {
+	return listRows(m.height, 1)
+}
+
 func (m jobsModel) Update(msg tea.Msg) (jobsModel, tea.Cmd) {
+	m, cmd := m.update(msg)
+	m.cursor.window(m.visibleRows())
+	return m, cmd
+}
+
+func (m jobsModel) update(msg tea.Msg) (jobsModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case jobsLoadedMsg:
 		if msg.runID != m.run.ID {
@@ -94,7 +113,7 @@ func flattenJobs(jobs []github.WorkflowJob) []jobRow {
 }
 
 func (m jobsModel) handleKey(key string) (jobsModel, tea.Cmd) {
-	if m.cursor.handleKey(key, len(m.rows), 10) {
+	if m.cursor.handleKey(key, len(m.rows), m.visibleRows()) {
 		return m, nil
 	}
 	switch key {
@@ -220,7 +239,8 @@ func (m jobsModel) content(width, height int) string {
 	}
 	titles, widths := []string{"STATE", "JOB / STEP", "DURATION"}, []int{11, 0, 8}
 	lines := []string{" " + theme.Muted.Render(columns(width-2, titles, widths))}
-	start := m.cursor.window(height - 1)
+	cursor := m.cursor // the offset is kept in Update; this only guards a stale height
+	start := cursor.window(height - 1)
 	end := min(start+height-1, len(m.rows))
 	for i := start; i < end; i++ {
 		row := columns(width-2, m.rowCells(m.rows[i]), widths)

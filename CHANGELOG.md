@@ -29,6 +29,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Lists (inbox, pull requests, runs, jobs) keep their scroll position: after scrolling down,
+  `k` moves the selection up inside the visible rows instead of scrolling the list, scrolling up
+  onto a group's first notification shows the group header, and `ctrl+d`/`ctrl+u` move by half
+  the visible height (TUI-NFR-05, #20).
 - A comment or suggestion that contains a literal `⇥` is saved as written instead of turning
   that character into a tab (REV-NFR-06, #18).
 

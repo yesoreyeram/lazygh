@@ -263,19 +263,28 @@ func (c *listCursor) clamp(n int) {
 	c.pos = max(0, min(c.pos, n-1))
 }
 
-// window returns the first visible index so that pos stays within height rows.
+// window scrolls so that pos stays within height rows and returns the first visible index.
+// List models call it from Update so the offset is part of the model and survives between
+// frames; View calls it on a copy only to guard against a height that changed meanwhile.
 func (c *listCursor) window(height int) int {
+	c.offset = scrollOffset(c.offset, c.pos, height)
+	return c.offset
+}
+
+// scrollOffset moves offset as little as possible so that row is one of the height rows shown.
+func scrollOffset(offset, row, height int) int {
 	if height <= 0 {
 		return 0
 	}
-	if c.pos < c.offset {
-		c.offset = c.pos
-	}
-	if c.pos >= c.offset+height {
-		c.offset = c.pos - height + 1
-	}
-	c.offset = max(0, c.offset)
-	return c.offset
+	offset = min(offset, row)
+	offset = max(offset, row-height+1)
+	return max(offset, 0)
+}
+
+// listRows is how many list rows fit in a panel drawn in a screen body of bodyHeight rows:
+// the body minus the panel borders and chrome lines such as a column header.
+func listRows(bodyHeight, chrome int) int {
+	return max(bodyHeight-2-chrome, 1)
 }
 
 // relTime renders a compact age such as "5m", "2h", "3d".

@@ -25,6 +25,7 @@ type prsModel struct {
 	// publicOnly is set when the token lacks the repo scope: search then only finds pull
 	// requests in public repositories, and the list says so (SEC-FR-05).
 	publicOnly bool
+	height     int // rows of the screen body, set by resize
 }
 
 func newPRs(deps Deps) prsModel {
@@ -55,7 +56,37 @@ func (m prsModel) ensureLoaded() tea.Cmd {
 	return m.load(m.query)
 }
 
+// resize records the body height so scrolling keeps its viewport between frames.
+func (m prsModel) resize(height int) prsModel {
+	m.height = height
+	m.scroll()
+	return m
+}
+
+// visibleRows is how many pull requests fit under the column header and the scope note.
+func (m prsModel) visibleRows() int {
+	chrome := 1
+	if m.publicOnly {
+		chrome++
+	}
+	return listRows(m.height, chrome)
+}
+
+// scroll keeps the selection of every list inside the viewport. The lists are shared pointers,
+// so the offsets persist in the model.
+func (m prsModel) scroll() {
+	for _, l := range m.lists {
+		l.cursor.window(m.visibleRows())
+	}
+}
+
 func (m prsModel) Update(msg tea.Msg) (prsModel, tea.Cmd) {
+	m, cmd := m.update(msg)
+	m.scroll()
+	return m, cmd
+}
+
+func (m prsModel) update(msg tea.Msg) (prsModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case prsLoadedMsg:
 		l := m.lists[msg.query]
@@ -74,7 +105,7 @@ func (m prsModel) Update(msg tea.Msg) (prsModel, tea.Cmd) {
 
 func (m prsModel) handleKey(key string) (prsModel, tea.Cmd) {
 	l := m.lists[m.query]
-	if l.cursor.handleKey(key, len(l.items), 10) {
+	if l.cursor.handleKey(key, len(l.items), m.visibleRows()) {
 		return m, nil
 	}
 	switch key {
@@ -151,7 +182,8 @@ func (m prsModel) listContent(width, height int) string {
 	widths := []int{26, 7, 0, 14, 5}
 	header := " " + theme.Muted.Render(columns(width-2, []string{"REPO", "#", "TITLE", "AUTHOR", "AGE"}, widths))
 	lines := []string{header}
-	start := l.cursor.window(height - 1)
+	cursor := l.cursor // the offset is kept in Update; this only guards a stale height
+	start := cursor.window(height - 1)
 	end := min(start+height-1, len(l.items))
 	now := m.deps.now()
 	for i := start; i < end; i++ {
