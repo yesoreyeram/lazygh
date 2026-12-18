@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows
 - `:runs` lists GitHub Actions workflow runs for the selected pull request's head commit, the
   selected notification's repository, or `:runs owner/repo`, with state shown as glyph and word
   (ACT-FR-01).
+- `enter` on a workflow run shows its jobs and steps with state and duration; the cursor starts on
+  the failed step, `f`/`F` jump between failures and `o` opens the job at that step (ACT-FR-02).
 - Repo standards: mise tasks, golangci-lint, CI, CodeQL, Dependabot, agent instructions,
   requirement docs.
 

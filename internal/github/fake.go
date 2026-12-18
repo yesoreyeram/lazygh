@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 )
@@ -15,7 +16,8 @@ type Fake struct {
 	Authored      []PullRequest
 	Details       map[int]PullRequestDetail
 	Files         map[int][]ChangedFile
-	Runs          []WorkflowRun // WorkflowRuns returns those of the requested repo and head
+	Runs          []WorkflowRun           // WorkflowRuns returns those of the requested repo and head
+	Jobs          map[int64][]WorkflowJob // WorkflowJobs returns those of the requested run
 	GrantedScopes []string
 	Rate          RateLimit
 	Err           error // returned by every call when set
@@ -94,6 +96,10 @@ func (f *Fake) WorkflowRuns(_ context.Context, repo Repo, filter RunFilter) ([]W
 		}
 	}
 	return out, f.record(call)
+}
+
+func (f *Fake) WorkflowJobs(_ context.Context, repo Repo, runID int64) ([]WorkflowJob, error) {
+	return f.Jobs[runID], f.record(fmt.Sprintf("WorkflowJobs %s/%d", repo, runID))
 }
 
 func (f *Fake) Scopes() []string     { return f.GrantedScopes }

@@ -188,6 +188,29 @@ type RunFilter struct {
 	HeadSHA string
 }
 
+// WorkflowJob is one job of a workflow run with its steps (ACT-FR-02). StartedAt and
+// CompletedAt are zero until the job starts or completes.
+type WorkflowJob struct {
+	ID          int64
+	RunID       int64
+	Name        string
+	Status      RunStatus
+	Conclusion  RunConclusion
+	StartedAt   time.Time
+	CompletedAt time.Time
+	Steps       []JobStep
+}
+
+// JobStep is one step of a workflow job.
+type JobStep struct {
+	Number      int
+	Name        string
+	Status      RunStatus
+	Conclusion  RunConclusion
+	StartedAt   time.Time
+	CompletedAt time.Time
+}
+
 // PRQuery selects a pull request list.
 type PRQuery int
 
@@ -207,6 +230,7 @@ type Client interface {
 	PullRequestFiles(ctx context.Context, repo Repo, number int) ([]ChangedFile, error)
 	SubmitReview(ctx context.Context, repo Repo, number int, review ReviewSubmission) error
 	WorkflowRuns(ctx context.Context, repo Repo, filter RunFilter) ([]WorkflowRun, error)
+	WorkflowJobs(ctx context.Context, repo Repo, runID int64) ([]WorkflowJob, error)
 	// Scopes are the OAuth scopes reported by the last response (empty for fine-grained tokens).
 	Scopes() []string
 	RateLimit() RateLimit

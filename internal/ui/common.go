@@ -56,6 +56,15 @@ func (d Deps) runURL(repo github.Repo, runID int64) string {
 	return fmt.Sprintf("%s/actions/runs/%d", d.webURL(repo, "", 0), runID)
 }
 
+// jobURL is the browser URL of a workflow job, at one step when step > 0.
+func (d Deps) jobURL(repo github.Repo, runID, jobID int64, step int) string {
+	u := fmt.Sprintf("%s/job/%d", d.runURL(repo, runID), jobID)
+	if step > 0 {
+		u += fmt.Sprintf("#step:%d:1", step)
+	}
+	return u
+}
+
 // openURLCmd opens url without blocking Update.
 func (d Deps) openURLCmd(url string) tea.Cmd {
 	return func() tea.Msg {
@@ -111,6 +120,17 @@ type runsLoadedMsg struct {
 	target runsTarget // with the head SHA resolved for pull requests
 	items  []github.WorkflowRun
 	err    error
+}
+
+type jobsLoadedMsg struct {
+	runID int64
+	jobs  []github.WorkflowJob
+	err   error
+}
+
+// openJobsMsg asks the app to open the jobs of a workflow run.
+type openJobsMsg struct {
+	run github.WorkflowRun
 }
 
 // openReviewMsg asks the app to open the diff review for a pull request.

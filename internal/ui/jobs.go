@@ -1,0 +1,259 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/yesoreyeram/lazygh/internal/github"
+	"github.com/yesoreyeram/lazygh/internal/ui/theme"
+)
+
+// jobRow is one line of the jobs tree: a job (step < 0) or one of its steps.
+type jobRow struct {
+	job  int
+	step int
+}
+
+func (r jobRow) isJob() bool { return r.step < 0 }
+
+// jobsModel shows the jobs of a workflow run with their steps, state and duration, and jumps
+// between failures (ACT-FR-02).
+type jobsModel struct {
+	deps    Deps
+	run     github.WorkflowRun
+	jobs    []github.WorkflowJob
+	rows    []jobRow
+	cursor  listCursor
+	loading bool
+	loaded  bool
+	err     error
+}
+
+func newJobs(deps Deps, run github.WorkflowRun) jobsModel {
+	return jobsModel{deps: deps, run: run, loading: true}
+}
+
+func (m jobsModel) load() tea.Cmd {
+	deps, run := m.deps, m.run
+	return func() tea.Msg {
+		ctx, cancel := deps.ctx()
+		defer cancel()
+		jobs, err := deps.Client.WorkflowJobs(ctx, run.Repo, run.ID)
+		return jobsLoadedMsg{runID: run.ID, jobs: jobs, err: err}
+	}
+}
+
+func (m jobsModel) Update(msg tea.Msg) (jobsModel, tea.Cmd) {
+	switch msg := msg.(type) {
+	case jobsLoadedMsg:
+		if msg.runID != m.run.ID {
+			return m, nil // a reply for a run that was replaced meanwhile
+		}
+		return m.applyLoaded(msg), nil
+	case tea.KeyPressMsg:
+		return m.handleKey(msg.String())
+	}
+	return m, nil
+}
+
+// applyLoaded stores the jobs. The first load puts the cursor on the first failure; a refresh
+// keeps it on the same row when that row still exists.
+func (m jobsModel) applyLoaded(msg jobsLoadedMsg) jobsModel {
+	firstLoad := !m.loaded
+	m.loading, m.loaded, m.err = false, true, msg.err
+	if msg.err != nil {
+		return m
+	}
+	m.jobs, m.rows = msg.jobs, flattenJobs(msg.jobs)
+	if firstLoad {
+		if i, ok := m.nextFailure(-1, 1); ok {
+			m.cursor.pos = i
+		}
+	}
+	m.cursor.clamp(len(m.rows))
+	return m
+}
+
+func flattenJobs(jobs []github.WorkflowJob) []jobRow {
+	var rows []jobRow
+	for j, job := range jobs {
+		rows = append(rows, jobRow{job: j, step: -1})
+		for s := range job.Steps {
+			rows = append(rows, jobRow{job: j, step: s})
+		}
+	}
+	return rows
+}
+
+func (m jobsModel) handleKey(key string) (jobsModel, tea.Cmd) {
+	if m.cursor.handleKey(key, len(m.rows), 10) {
+		return m, nil
+	}
+	switch key {
+	case "R":
+		m.loading = true
+		return m, m.load()
+	case "f", "F":
+		return m.jumpToFailure(key == "f")
+	case "o":
+		if url, ok := m.selectedURL(); ok {
+			return m, m.deps.openURLCmd(url)
+		}
+	}
+	return m, nil
+}
+
+func (m jobsModel) jumpToFailure(forward bool) (jobsModel, tea.Cmd) {
+	dir := 1
+	if !forward {
+		dir = -1
+	}
+	i, ok := m.nextFailure(m.cursor.pos, dir)
+	if !ok {
+		return m, infoStatus("no failed jobs or steps")
+	}
+	m.cursor.pos = i
+	return m, nil
+}
+
+// nextFailure finds the failed row after from in direction dir, wrapping around. A failed job
+// whose steps carry the failure is skipped so the cursor lands on the step that failed.
+func (m jobsModel) nextFailure(from, dir int) (int, bool) {
+	n := len(m.rows)
+	for k := 1; k <= n; k++ {
+		i := ((from+dir*k)%n + n) % n
+		if m.isFailedTarget(m.rows[i]) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func (m jobsModel) isFailedTarget(r jobRow) bool {
+	job := m.jobs[r.job]
+	if !r.isJob() {
+		step := job.Steps[r.step]
+		return isFailure(step.Status, step.Conclusion)
+	}
+	if !isFailure(job.Status, job.Conclusion) {
+		return false
+	}
+	for _, s := range job.Steps {
+		if isFailure(s.Status, s.Conclusion) {
+			return false
+		}
+	}
+	return true
+}
+
+// selectedURL is the browser URL of the selected job, at the selected step.
+func (m jobsModel) selectedURL() (string, bool) {
+	if len(m.rows) == 0 {
+		return "", false
+	}
+	r := m.rows[m.cursor.pos]
+	job := m.jobs[r.job]
+	step := 0
+	if !r.isJob() {
+		step = job.Steps[r.step].Number
+	}
+	return m.deps.jobURL(m.run.Repo, m.run.ID, job.ID, step), true
+}
+
+func (m jobsModel) Title() string {
+	return fmt.Sprintf("Jobs · %s · %s (%d)", m.runLabel(), m.run.Repo, len(m.jobs))
+}
+
+// runLabel names the run, e.g. "CI #42".
+func (m jobsModel) runLabel() string {
+	if m.run.Number > 0 {
+		return fmt.Sprintf("%s #%d", m.run.Workflow, m.run.Number)
+	}
+	return m.run.Workflow
+}
+
+func (m jobsModel) Hints() []theme.Hint {
+	return []theme.Hint{
+		{Key: "f/F", Desc: "next/prev failure"}, {Key: "o", Desc: "browser"},
+		{Key: "R", Desc: "refresh"}, {Key: "esc", Desc: "runs"},
+	}
+}
+
+// View draws the screen as one titled panel.
+func (m jobsModel) View(width, height int) string {
+	return theme.Panel(theme.Sanitize(m.Title()), m.content(width-2, height-2), width, height, true)
+}
+
+func (m jobsModel) content(width, height int) string {
+	switch {
+	case !m.loaded && m.err == nil:
+		return emptyState("Loading jobs…")
+	case m.err != nil && len(m.rows) == 0:
+		return loadErrorState("jobs", m.err, "press R to retry")
+	case len(m.rows) == 0:
+		return emptyState("No jobs yet: the run hasn't started.")
+	}
+	titles, widths := []string{"STATE", "JOB / STEP", "DURATION"}, []int{11, 0, 8}
+	lines := []string{" " + theme.Muted.Render(columns(width-2, titles, widths))}
+	start := m.cursor.window(height - 1)
+	end := min(start+height-1, len(m.rows))
+	for i := start; i < end; i++ {
+		row := columns(width-2, m.rowCells(m.rows[i]), widths)
+		if i == m.cursor.pos {
+			row = theme.Highlight(row, width-2)
+		}
+		lines = append(lines, " "+row)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m jobsModel) rowCells(r jobRow) []string {
+	job := m.jobs[r.job]
+	if r.isJob() {
+		glyph, word, style := statusState(job.Status, job.Conclusion)
+		return []string{
+			style.Render(glyph + " " + word), theme.Bold.Render(theme.Sanitize(job.Name)),
+			theme.Muted.Render(elapsed(m.deps.now(), job.StartedAt, job.CompletedAt)),
+		}
+	}
+	step := job.Steps[r.step]
+	glyph, word, style := statusState(step.Status, step.Conclusion)
+	branch := "├ "
+	if r.step == len(job.Steps)-1 {
+		branch = "└ "
+	}
+	name := theme.Muted.Render(fmt.Sprintf("%s%d ", branch, step.Number)) + theme.Sanitize(step.Name)
+	return []string{
+		style.Render(glyph + " " + word), "  " + name,
+		theme.Muted.Render(elapsed(m.deps.now(), step.StartedAt, step.CompletedAt)),
+	}
+}
+
+// elapsed is how long something ran: until it completed, or until now while it still runs.
+// It is empty before it starts.
+func elapsed(now, started, completed time.Time) string {
+	if started.IsZero() {
+		return ""
+	}
+	end := completed
+	if end.IsZero() {
+		end = now
+	}
+	return compactDuration(end.Sub(started))
+}
+
+// compactDuration renders a duration as "45s", "3m 30s" or "1h 5m".
+func compactDuration(d time.Duration) string {
+	d = max(d, 0).Round(time.Second)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm %ds", int(d.Minutes()), int(d.Seconds())%60)
+	default:
+		return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
+	}
+}

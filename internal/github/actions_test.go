@@ -1,0 +1,96 @@
+package github
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestWorkflowJobs(t *testing.T) {
+	jobs := `{"total_count":2,"jobs":[
+		{"id":501,"run_id":9000000001,"name":"test (ubuntu)","status":"completed","conclusion":"failure",
+		 "started_at":"2026-12-18T10:00:00Z","completed_at":"2026-12-18T10:03:30Z",
+		 "html_url":"https://evil.example/ignored",
+		 "steps":[
+			{"number":1,"name":"Set up job","status":"completed","conclusion":"success",
+			 "started_at":"2026-12-18T10:00:00Z","completed_at":"2026-12-18T10:00:05Z"},
+			{"number":2,"name":"Run tests","status":"completed","conclusion":"failure",
+			 "started_at":"2026-12-18T10:00:05Z","completed_at":"2026-12-18T10:03:25Z"}]},
+		{"id":502,"run_id":9000000001,"name":"lint","status":"queued","conclusion":null,
+		 "started_at":null,"completed_at":null,"steps":[]}
+	]}`
+	c, fake := newTestClient(t, map[string]string{"GET /repos/o/r/actions/runs/9000000001/jobs": jobs})
+	got, err := c.WorkflowJobs(context.Background(), Repo{"o", "r"}, 9000000001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := fake.last()
+	query, _ := url.ParseQuery(req.Query)
+	want := url.Values{"filter": {"latest"}, "per_page": {"100"}, "page": {"1"}}
+	if req.Method != http.MethodGet || req.Path != "/repos/o/r/actions/runs/9000000001/jobs" || query.Encode() != want.Encode() {
+		t.Errorf("request = %s %s?%s", req.Method, req.Path, req.Query)
+	}
+	if len(fake.requests) != 1 {
+		t.Errorf("requests = %d, want 1", len(fake.requests))
+	}
+	if len(got) != 2 {
+		t.Fatalf("jobs = %+v", got)
+	}
+	first := got[0]
+	at := func(min, sec int) time.Time { return time.Date(2026, 12, 18, 10, min, sec, 0, time.UTC) }
+	if first.ID != 501 || first.RunID != 9000000001 || first.Name != "test (ubuntu)" ||
+		first.Status != RunCompleted || first.Conclusion != ConclusionFailure ||
+		!first.StartedAt.Equal(at(0, 0)) || !first.CompletedAt.Equal(at(3, 30)) {
+		t.Errorf("job = %+v", first)
+	}
+	wantStep := JobStep{Number: 2, Name: "Run tests", Status: RunCompleted, Conclusion: ConclusionFailure, StartedAt: at(0, 5), CompletedAt: at(3, 25)}
+	if len(first.Steps) != 2 || !equalStep(first.Steps[1], wantStep) {
+		t.Errorf("steps = %+v", first.Steps)
+	}
+	queued := got[1]
+	if queued.Status != RunQueued || queued.Conclusion != "" || !queued.StartedAt.IsZero() || len(queued.Steps) != 0 {
+		t.Errorf("queued job = %+v", queued)
+	}
+}
+
+func equalStep(a, b JobStep) bool {
+	return a.Number == b.Number && a.Name == b.Name && a.Status == b.Status && a.Conclusion == b.Conclusion &&
+		a.StartedAt.Equal(b.StartedAt) && a.CompletedAt.Equal(b.CompletedAt)
+}
+
+func TestWorkflowJobsFollowsPages(t *testing.T) {
+	page := func(from, n, total int) string {
+		items := make([]string, n)
+		for i := range items {
+			items[i] = fmt.Sprintf(`{"id":%d,"name":"job %d","status":"completed","conclusion":"success"}`, from+i, from+i)
+		}
+		return fmt.Sprintf(`{"total_count":%d,"jobs":[%s]}`, total, strings.Join(items, ","))
+	}
+	base := "GET /repos/o/r/actions/runs/7/jobs?filter=latest&page=%d&per_page=100"
+	c, fake := newTestClient(t, map[string]string{
+		fmt.Sprintf(base, 1): page(1, 100, 101),
+		fmt.Sprintf(base, 2): page(101, 1, 101),
+	})
+	got, err := c.WorkflowJobs(context.Background(), Repo{"o", "r"}, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 101 || got[100].ID != 101 {
+		t.Fatalf("got %d jobs", len(got))
+	}
+	if len(fake.requests) != 2 {
+		t.Errorf("requests = %d, want 2", len(fake.requests))
+	}
+}
+
+func TestWorkflowJobsWrapsErrors(t *testing.T) {
+	c, _ := newTestClient(t, map[string]string{})
+	_, err := c.WorkflowJobs(context.Background(), Repo{"o", "r"}, 7)
+	if err == nil || !strings.Contains(err.Error(), "list jobs of run 7 in o/r") {
+		t.Errorf("err = %v", err)
+	}
+}

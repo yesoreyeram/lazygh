@@ -21,6 +21,7 @@ const (
 	screenPRs
 	screenReview
 	screenRuns
+	screenJobs
 )
 
 const (
@@ -46,6 +47,7 @@ type App struct {
 	hasReview bool
 	runs      runsModel
 	runsBack  screenID
+	jobs      jobsModel
 
 	commandMode bool
 	command     textinput.Model
@@ -106,6 +108,14 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case runsLoadedMsg:
 		var cmd tea.Cmd
 		a.runs, cmd = a.runs.Update(msg)
+		return a, cmd
+	case openJobsMsg:
+		a.jobs = newJobs(a.deps, msg.run)
+		a.screen, a.status = screenJobs, ""
+		return a, a.jobs.load()
+	case jobsLoadedMsg:
+		var cmd tea.Cmd
+		a.jobs, cmd = a.jobs.Update(msg)
 		return a, cmd
 	case openReviewMsg:
 		a.review = newReview(a.deps, msg.repo, msg.number)
@@ -188,8 +198,12 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return a, tea.Quit
 	case "esc":
-		if a.screen == screenRuns {
+		switch a.screen {
+		case screenRuns:
 			return a.leaveRuns(), nil
+		case screenJobs:
+			a.screen = screenRuns
+			return a, nil
 		}
 	}
 	var cmd tea.Cmd
@@ -202,6 +216,8 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		a.review, cmd = a.review.Update(msg)
 	case screenRuns:
 		a.runs, cmd = a.runs.Update(msg)
+	case screenJobs:
+		a.jobs, cmd = a.jobs.Update(msg)
 	}
 	return a, cmd
 }
@@ -280,7 +296,7 @@ func (a App) openRuns(arg string) (tea.Model, tea.Cmd) {
 		a.status, a.statusErr = err.Error(), true
 		return a, nil
 	}
-	if a.screen != screenRuns {
+	if a.screen != screenRuns && a.screen != screenJobs {
 		a.runsBack = a.screen
 	}
 	a.runs = newRuns(a.deps, target)
@@ -311,7 +327,7 @@ func (a App) runsTargetFor(arg string) (runsTarget, error) {
 		}
 	case screenReview:
 		return runsTarget{repo: a.review.repo, pr: a.review.number, headSHA: a.review.detail.HeadSHA}, nil
-	case screenRuns:
+	case screenRuns, screenJobs:
 		return runsTarget{repo: a.runs.target.repo, pr: a.runs.target.pr}, nil
 	}
 	return runsTarget{}, errors.New("nothing selected; use :runs owner/repo")
@@ -346,6 +362,8 @@ func (a App) screenView(height int) string {
 		return a.review.View(a.width, height)
 	case screenRuns:
 		return a.runs.View(a.width, height)
+	case screenJobs:
+		return a.jobs.View(a.width, height)
 	default:
 		return a.inbox.View(a.width, height)
 	}
@@ -359,6 +377,8 @@ func (a App) currentHints() []theme.Hint {
 		return a.review.Hints()
 	case screenRuns:
 		return a.runs.Hints()
+	case screenJobs:
+		return a.jobs.Hints()
 	default:
 		return a.inbox.Hints()
 	}
@@ -414,9 +434,13 @@ func (a App) footerLine() string {
 }
 
 func (a App) breadcrumb() string {
-	if a.screen == screenRuns {
-		parent := a.crumbFor(a.runsBack)
-		return parent + " › <runs> " + theme.Sanitize(a.runs.target.String())
+	switch a.screen {
+	case screenRuns, screenJobs:
+		crumb := a.crumbFor(a.runsBack) + " › <runs> " + theme.Sanitize(a.runs.target.String())
+		if a.screen == screenJobs {
+			crumb += " › <jobs> " + theme.Sanitize(a.jobs.runLabel())
+		}
+		return crumb
 	}
 	return a.crumbFor(a.screen)
 }

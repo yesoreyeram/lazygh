@@ -56,3 +56,73 @@ func (c *REST) WorkflowRuns(ctx context.Context, repo Repo, filter RunFilter) ([
 func repoPath(repo Repo) string {
 	return "repos/" + url.PathEscape(repo.Owner) + "/" + url.PathEscape(repo.Name)
 }
+
+// maxJobPages bounds job listing: 1,000 jobs covers the largest matrices (GitHub caps a
+// matrix at 256 jobs per workflow).
+const maxJobPages = 10
+
+type jobStepJSON struct {
+	Number      int           `json:"number"`
+	Name        string        `json:"name"`
+	Status      RunStatus     `json:"status"`
+	Conclusion  RunConclusion `json:"conclusion"`
+	StartedAt   *time.Time    `json:"started_at"`
+	CompletedAt *time.Time    `json:"completed_at"`
+}
+
+type workflowJobJSON struct {
+	ID          int64         `json:"id"`
+	RunID       int64         `json:"run_id"`
+	Name        string        `json:"name"`
+	Status      RunStatus     `json:"status"`
+	Conclusion  RunConclusion `json:"conclusion"`
+	StartedAt   *time.Time    `json:"started_at"`
+	CompletedAt *time.Time    `json:"completed_at"`
+	Steps       []jobStepJSON `json:"steps"`
+}
+
+// WorkflowJobs lists the jobs of a run's latest attempt with their steps, in the order GitHub
+// returns them (ACT-FR-02).
+func (c *REST) WorkflowJobs(ctx context.Context, repo Repo, runID int64) ([]WorkflowJob, error) {
+	var out []WorkflowJob
+	for page := 1; page <= maxJobPages; page++ {
+		var resp struct {
+			TotalCount int               `json:"total_count"`
+			Jobs       []workflowJobJSON `json:"jobs"`
+		}
+		params := url.Values{"filter": {"latest"}, "per_page": {strconv.Itoa(pageSize)}, "page": {strconv.Itoa(page)}}
+		path := fmt.Sprintf("%s/actions/runs/%d/jobs?%s", repoPath(repo), runID, params.Encode())
+		if err := c.do(ctx, http.MethodGet, path, nil, &resp); err != nil {
+			return nil, fmt.Errorf("list jobs of run %d in %s: %w", runID, repo, err)
+		}
+		for _, j := range resp.Jobs {
+			out = append(out, j.toJob())
+		}
+		if len(resp.Jobs) < pageSize || len(out) >= resp.TotalCount {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (j workflowJobJSON) toJob() WorkflowJob {
+	steps := make([]JobStep, 0, len(j.Steps))
+	for _, s := range j.Steps {
+		steps = append(steps, JobStep{
+			Number: s.Number, Name: s.Name, Status: s.Status, Conclusion: s.Conclusion,
+			StartedAt: timeOrZero(s.StartedAt), CompletedAt: timeOrZero(s.CompletedAt),
+		})
+	}
+	return WorkflowJob{
+		ID: j.ID, RunID: j.RunID, Name: j.Name, Status: j.Status, Conclusion: j.Conclusion,
+		StartedAt: timeOrZero(j.StartedAt), CompletedAt: timeOrZero(j.CompletedAt), Steps: steps,
+	}
+}
+
+// timeOrZero maps a JSON null timestamp to the zero time.
+func timeOrZero(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
+}

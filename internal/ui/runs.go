@@ -94,6 +94,10 @@ func (m runsModel) handleKey(key string) (runsModel, tea.Cmd) {
 		if run, ok := m.selected(); ok {
 			return m, m.deps.openURLCmd(m.deps.runURL(run.Repo, run.ID))
 		}
+	case "enter":
+		if run, ok := m.selected(); ok {
+			return m, func() tea.Msg { return openJobsMsg{run: run} }
+		}
 	}
 	return m, nil
 }
@@ -114,7 +118,7 @@ func (m runsModel) Title() string {
 }
 
 func (m runsModel) Hints() []theme.Hint {
-	return []theme.Hint{{Key: "o", Desc: "browser"}, {Key: "R", Desc: "refresh"}, {Key: "esc", Desc: "back"}}
+	return []theme.Hint{{Key: "enter", Desc: "jobs"}, {Key: "o", Desc: "browser"}, {Key: "R", Desc: "refresh"}, {Key: "esc", Desc: "back"}}
 }
 
 // View draws the screen as one titled panel.
@@ -175,15 +179,32 @@ func (m runsModel) runCells(run github.WorkflowRun, n int) []string {
 
 // runState pairs every status with a glyph and a word, so meaning never rests on colour alone.
 func runState(run github.WorkflowRun) (glyph, word string, style lipgloss.Style) {
-	switch run.Status {
+	return statusState(run.Status, run.Conclusion)
+}
+
+// statusState is the glyph, word and style of an Actions status, shared by runs, jobs and steps.
+func statusState(status github.RunStatus, conclusion github.RunConclusion) (glyph, word string, style lipgloss.Style) {
+	switch status {
 	case github.RunCompleted:
-		return conclusionState(run.Conclusion)
+		return conclusionState(conclusion)
 	case github.RunInProgress:
 		return "●", "running", theme.Info
 	case github.RunQueued, github.RunWaiting, github.RunPending, github.RunRequested:
-		return "○", string(run.Status), theme.Muted
+		return "○", string(status), theme.Muted
 	}
-	return "?", theme.Sanitize(string(run.Status)), theme.Muted
+	return "?", theme.Sanitize(string(status)), theme.Muted
+}
+
+// isFailure reports whether a completed run, job or step failed.
+func isFailure(status github.RunStatus, conclusion github.RunConclusion) bool {
+	if status != github.RunCompleted {
+		return false
+	}
+	switch conclusion {
+	case github.ConclusionFailure, github.ConclusionTimedOut, github.ConclusionStartupFailure:
+		return true
+	}
+	return false
 }
 
 func conclusionState(c github.RunConclusion) (glyph, word string, style lipgloss.Style) {
