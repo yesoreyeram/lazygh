@@ -4,6 +4,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -118,7 +119,31 @@ type statusMsg struct {
 }
 
 func errStatus(err error) tea.Cmd {
-	return func() tea.Msg { return statusMsg{text: err.Error(), isErr: true} }
+	return func() tea.Msg { return statusMsg{text: errorText(err), isErr: true} }
+}
+
+// errorText is the one-line message for a failed call. A refusal for a missing OAuth scope is
+// reduced to the scope to add and the command that adds it (SEC-FR-05).
+func errorText(err error) string {
+	var scopeErr *github.ScopeError
+	if errors.As(err, &scopeErr) {
+		return scopeErr.Error()
+	}
+	return err.Error()
+}
+
+// loadErrorState explains why what couldn't load and what to do next. A missing scope degrades
+// the feature with the command that grants it instead of a raw API error (SEC-FR-05).
+func loadErrorState(what string, err error, next string) string {
+	var scopeErr *github.ScopeError
+	if !errors.As(err, &scopeErr) {
+		return emptyState("Couldn't load " + what + ": " + theme.Sanitize(err.Error()) + "  ·  " + next)
+	}
+	return emptyState(
+		fmt.Sprintf("Can't show %s: the token lacks the %s scope.", what, theme.Sanitize(scopeErr.Scopes())),
+		"Grant it with: "+theme.Sanitize(scopeErr.FixCommand()),
+		"Then "+next+".",
+	)
 }
 
 func infoStatus(text string) tea.Cmd {
@@ -214,7 +239,11 @@ func columns(total int, cells []string, widths []int) string {
 	return strings.Join(parts, " ")
 }
 
-// emptyState centres a muted message, used for loading, errors and empty lists.
-func emptyState(text string) string {
-	return "\n  " + theme.Muted.Render(text)
+// emptyState renders muted message lines, used for loading, errors and empty lists.
+func emptyState(lines ...string) string {
+	var b strings.Builder
+	for _, line := range lines {
+		b.WriteString("\n  " + theme.Muted.Render(line))
+	}
+	return b.String()
 }

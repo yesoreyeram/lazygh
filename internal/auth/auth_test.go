@@ -89,12 +89,40 @@ func TestMissingScopes(t *testing.T) {
 	}{
 		{granted: nil, want: ""},
 		{granted: []string{"repo", "read:org", "notifications"}, want: ""},
-		{granted: []string{"repo", "admin:org"}, want: "notifications"},
+		{granted: []string{"repo", "admin:org"}, want: ""},
+		{granted: []string{"public_repo", "notifications"}, want: "repo,read:org"},
 		{granted: []string{"gist"}, want: "repo,read:org,notifications"},
+		{granted: []string{" repo ", "write:org", "notifications"}, want: ""},
 	}
 	for _, tt := range tests {
 		if got := strings.Join(MissingScopes(tt.granted), ","); got != tt.want {
 			t.Errorf("MissingScopes(%v) = %q, want %q", tt.granted, got, tt.want)
 		}
+	}
+}
+
+func TestHasScope(t *testing.T) {
+	tests := []struct {
+		name    string
+		granted []string
+		want    string
+		has     bool
+	}{
+		{name: "direct", granted: []string{"notifications"}, want: "notifications", has: true},
+		{name: "repo includes notifications", granted: []string{"repo"}, want: "notifications", has: true},
+		{name: "repo includes public_repo", granted: []string{"repo"}, want: "public_repo", has: true},
+		{name: "admin:org includes read:org", granted: []string{"admin:org"}, want: "read:org", has: true},
+		{name: "admin:org includes write:org", granted: []string{"admin:org"}, want: "write:org", has: true},
+		{name: "narrower does not include broader", granted: []string{"public_repo"}, want: "repo", has: false},
+		{name: "read:org does not include write:org", granted: []string{"read:org"}, want: "write:org", has: false},
+		{name: "nothing granted", granted: nil, want: "repo", has: false},
+		{name: "no prefix matching", granted: []string{"repo"}, want: "rep", has: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := HasScope(tt.granted, tt.want); got != tt.has {
+				t.Errorf("HasScope(%v, %q) = %v, want %v", tt.granted, tt.want, got, tt.has)
+			}
+		})
 	}
 }

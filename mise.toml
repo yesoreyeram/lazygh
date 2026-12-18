@@ -56,9 +56,10 @@ env = { CGO_ENABLED = "1" }
 run = "go test -race -count=1 -coverprofile=coverage.out ./..."
 
 [tasks."test:fuzz"]
-description = "Short fuzz run for the patch parser and the sanitizer (FUZZTIME per target, default 30s)"
+description = "Short fuzz runs for the parsers and the sanitizer (FUZZTIME per target, default 30s)"
 run = [
   "go test -run='^$' -fuzz=FuzzParsePatch -fuzztime=${FUZZTIME:-30s} ./internal/diff",
+  "go test -run='^$' -fuzz=FuzzAcceptedScopes -fuzztime=${FUZZTIME:-30s} ./internal/github",
   "go test -run='^$' -fuzz=FuzzSanitize -fuzztime=${FUZZTIME:-30s} ./internal/ui/theme",
 ]
 

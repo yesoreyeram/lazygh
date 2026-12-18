@@ -162,7 +162,7 @@ func (m inboxModel) content(width, height int) string {
 	case m.loading && len(m.items) == 0:
 		return emptyState("Loading notifications…")
 	case m.err != nil && len(m.items) == 0:
-		return emptyState("Couldn't load notifications: " + theme.Sanitize(m.err.Error()))
+		return loadErrorState("notifications", m.err, "press R to retry")
 	case len(m.items) == 0:
 		return emptyState("Inbox zero. Nothing needs you right now.")
 	}

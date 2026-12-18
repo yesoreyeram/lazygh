@@ -16,7 +16,7 @@ the `gh` binary for data.
 
 - `mise install && mise run setup` once.
 - `mise run ci` before every push: lint, race tests, security (gosec, govulncheck), build.
-- `mise run test:fuzz` after touching parsers (`internal/diff`).
+- `mise run test:fuzz` after touching parsers (`internal/diff`, `internal/github` headers) or the sanitizer.
 - `mise run run` builds and starts the app.
 
 Without mise, run the commands in `mise.toml` directly. Go is pinned to 1.27.5; without mise use

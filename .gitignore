@@ -1,5 +1,7 @@
 /bin/
 /dist/
+/lazygh
+/lazygh.exe
 coverage.out
 *.test
 *.prof

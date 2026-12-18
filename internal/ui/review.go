@@ -144,7 +144,7 @@ func (m reviewModel) Update(msg tea.Msg) (reviewModel, tea.Cmd) {
 func (m reviewModel) handleSubmitted(msg reviewSubmittedMsg) (reviewModel, tea.Cmd) {
 	m.submitting = false
 	if msg.err != nil {
-		m.submitErr = msg.err.Error()
+		m.submitErr = errorText(msg.err) + " · your draft is kept"
 		return m, nil
 	}
 	text := fmt.Sprintf("%s on %s#%d", verdictDone(msg.event), m.repo, m.number)
@@ -352,7 +352,7 @@ func (m reviewModel) View(width, height int) string {
 		return theme.Panel(m.Title(), emptyState("Loading pull request…"), width, height, true)
 	}
 	if m.err != nil {
-		return theme.Panel(m.Title(), emptyState("Couldn't load the pull request: "+theme.Sanitize(m.err.Error())+"  ·  esc to go back"), width, height, true)
+		return theme.Panel(m.Title(), loadErrorState("the pull request", m.err, "press esc to go back"), width, height, true)
 	}
 	bottom := ""
 	bottomHeight := 0

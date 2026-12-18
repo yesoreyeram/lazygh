@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -68,12 +69,18 @@ func NewREST(opts Options) (*REST, error) {
 func (c *REST) Scopes() []string     { return c.headers.grantedScopes() }
 func (c *REST) RateLimit() RateLimit { return c.headers.rateLimit() }
 
+// do sends one request on the configured host. Refusals caused by a missing OAuth scope come
+// back as *ScopeError so the UI can degrade the feature with an actionable message.
+func (c *REST) do(ctx context.Context, method, path string, body io.Reader, resp any) error {
+	return classifyScopeError(c.api.DoWithContext(ctx, method, path, body, resp))
+}
+
 // Viewer returns the signed-in user.
 func (c *REST) Viewer(ctx context.Context) (Viewer, error) {
 	var resp struct {
 		Login string `json:"login"`
 	}
-	if err := c.api.DoWithContext(ctx, http.MethodGet, "user", nil, &resp); err != nil {
+	if err := c.do(ctx, http.MethodGet, "user", nil, &resp); err != nil {
 		return Viewer{}, fmt.Errorf("get viewer: %w", err)
 	}
 	return Viewer(resp), nil
@@ -98,7 +105,7 @@ type notificationJSON struct {
 func (c *REST) Notifications(ctx context.Context) ([]Notification, error) {
 	var resp []notificationJSON
 	path := fmt.Sprintf("notifications?per_page=%d", maxListItems)
-	if err := c.api.DoWithContext(ctx, http.MethodGet, path, nil, &resp); err != nil {
+	if err := c.do(ctx, http.MethodGet, path, nil, &resp); err != nil {
 		return nil, fmt.Errorf("list notifications: %w", err)
 	}
 	out := make([]Notification, 0, len(resp))
@@ -124,7 +131,7 @@ func (c *REST) Notifications(ctx context.Context) ([]Notification, error) {
 // MarkThreadRead marks a notification thread as read.
 func (c *REST) MarkThreadRead(ctx context.Context, threadID string) error {
 	path := "notifications/threads/" + url.PathEscape(threadID)
-	if err := c.api.DoWithContext(ctx, http.MethodPatch, path, nil, nil); err != nil {
+	if err := c.do(ctx, http.MethodPatch, path, nil, nil); err != nil {
 		return fmt.Errorf("mark thread %s read: %w", threadID, err)
 	}
 	return nil
@@ -133,7 +140,7 @@ func (c *REST) MarkThreadRead(ctx context.Context, threadID string) error {
 // MarkThreadDone marks a notification thread as done, removing it from the inbox.
 func (c *REST) MarkThreadDone(ctx context.Context, threadID string) error {
 	path := "notifications/threads/" + url.PathEscape(threadID)
-	if err := c.api.DoWithContext(ctx, http.MethodDelete, path, nil, nil); err != nil {
+	if err := c.do(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return fmt.Errorf("mark thread %s done: %w", threadID, err)
 	}
 	return nil
@@ -164,7 +171,7 @@ func (c *REST) PullRequests(ctx context.Context, query PRQuery) ([]PullRequest, 
 	var resp struct {
 		Items []searchIssueJSON `json:"items"`
 	}
-	if err := c.api.DoWithContext(ctx, http.MethodGet, "search/issues?"+params.Encode(), nil, &resp); err != nil {
+	if err := c.do(ctx, http.MethodGet, "search/issues?"+params.Encode(), nil, &resp); err != nil {
 		return nil, fmt.Errorf("search pull requests: %w", err)
 	}
 	out := make([]PullRequest, 0, len(resp.Items))
@@ -199,7 +206,7 @@ func (c *REST) PullRequest(ctx context.Context, repo Repo, number int) (PullRequ
 			SHA string `json:"sha"`
 		} `json:"head"`
 	}
-	if err := c.api.DoWithContext(ctx, http.MethodGet, pullPath(repo, number), nil, &resp); err != nil {
+	if err := c.do(ctx, http.MethodGet, pullPath(repo, number), nil, &resp); err != nil {
 		return PullRequestDetail{}, fmt.Errorf("get %s#%d: %w", repo, number, err)
 	}
 	return PullRequestDetail{
@@ -223,7 +230,7 @@ func (c *REST) PullRequestFiles(ctx context.Context, repo Repo, number int) ([]C
 			Patch     string `json:"patch"`
 		}
 		path := fmt.Sprintf("%s/files?per_page=%d&page=%d", pullPath(repo, number), pageSize, page)
-		if err := c.api.DoWithContext(ctx, http.MethodGet, path, nil, &resp); err != nil {
+		if err := c.do(ctx, http.MethodGet, path, nil, &resp); err != nil {
 			return nil, fmt.Errorf("list files of %s#%d: %w", repo, number, err)
 		}
 		for _, f := range resp {
@@ -243,7 +250,7 @@ func (c *REST) SubmitReview(ctx context.Context, repo Repo, number int, review R
 		return fmt.Errorf("encode review: %w", err)
 	}
 	path := pullPath(repo, number) + "/reviews"
-	if err := c.api.DoWithContext(ctx, http.MethodPost, path, bytes.NewReader(body), &struct{}{}); err != nil {
+	if err := c.do(ctx, http.MethodPost, path, bytes.NewReader(body), &struct{}{}); err != nil {
 		return fmt.Errorf("submit review on %s#%d: %w", repo, number, err)
 	}
 	return nil

@@ -15,6 +15,7 @@ or GitHub App tokens.
 | AUTH-FR-05  | OAuth device flow login inside the TUI when no token is found.                                                                | P1       | Todo   |
 | AUTH-FR-06  | `:ctx` view to switch between hosts and accounts.                                                                             | P1       | Todo   |
 | AUTH-FR-07  | Detect SAML SSO enforcement (`X-GitHub-SSO`) and show the authorization link.                                                 | P1       | Todo   |
+| AUTH-FR-08  | Detect fine-grained PATs and GitHub App tokens (no `X-OAuth-Scopes` header) and explain that the inbox needs a classic token. | P1       | Todo   |
 
 ## Non-functional requirements
 

@@ -123,7 +123,9 @@ func (a App) handleViewer(msg viewerLoadedMsg) (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 	a.login = msg.viewer.Login
-	if missing := auth.MissingScopes(a.deps.Client.Scopes()); len(missing) > 0 {
+	granted := a.deps.Client.Scopes()
+	a.prs.publicOnly = len(granted) > 0 && !auth.HasScope(granted, "repo")
+	if missing := auth.MissingScopes(granted); len(missing) > 0 {
 		a.status = fmt.Sprintf("Token is missing scopes: %s. Run gh auth refresh -s %s",
 			strings.Join(missing, ", "), strings.Join(missing, ","))
 		a.statusErr = true

@@ -22,6 +22,9 @@ type prsModel struct {
 	deps  Deps
 	query github.PRQuery
 	lists map[github.PRQuery]*prList
+	// publicOnly is set when the token lacks the repo scope: search then only finds pull
+	// requests in public repositories, and the list says so (SEC-FR-05).
+	publicOnly bool
 }
 
 func newPRs(deps Deps) prsModel {
@@ -115,12 +118,20 @@ func (m prsModel) View(width, height int) string {
 }
 
 func (m prsModel) content(width, height int) string {
+	if !m.publicOnly {
+		return m.listContent(width, height)
+	}
+	note := " " + theme.Key.Render("! ") + theme.Muted.Render("Public repos only: token lacks the repo scope · gh auth refresh -s repo")
+	return theme.Truncate(note, width) + "\n" + m.listContent(width, height-1)
+}
+
+func (m prsModel) listContent(width, height int) string {
 	l := m.lists[m.query]
 	switch {
 	case !l.loaded && l.err == nil:
 		return emptyState("Loading pull requests…")
 	case l.err != nil && len(l.items) == 0:
-		return emptyState("Couldn't load pull requests: " + theme.Sanitize(l.err.Error()))
+		return loadErrorState("pull requests", l.err, "press R to retry")
 	case len(l.items) == 0:
 		if m.query == github.PRAuthored {
 			return emptyState("You have no open pull requests.")

@@ -88,16 +88,42 @@ func MissingScopes(granted []string) []string {
 	if len(granted) == 0 {
 		return nil
 	}
-	has := make(map[string]bool, len(granted))
-	for _, s := range granted {
-		has[strings.TrimSpace(s)] = true
-	}
 	var missing []string
 	for _, s := range RequiredScopes {
-		if has[s] || (s == "read:org" && (has["admin:org"] || has["write:org"])) {
-			continue
+		if !HasScope(granted, s) {
+			missing = append(missing, s)
 		}
-		missing = append(missing, s)
 	}
 	return missing
+}
+
+// impliedBy lists, for a scope, the broader scopes that include it.
+var impliedBy = map[string][]string{
+	// The notifications API accepts either scope.
+	"notifications":   {"repo"},
+	"public_repo":     {"repo"},
+	"repo:status":     {"repo"},
+	"repo_deployment": {"repo"},
+	"repo:invite":     {"repo"},
+	"security_events": {"repo"},
+	"read:org":        {"write:org", "admin:org"},
+	"write:org":       {"admin:org"},
+	"read:discussion": {"write:discussion"},
+}
+
+// HasScope reports whether granted includes want, directly or through a broader scope
+// (repo includes public_repo, admin:org includes read:org).
+func HasScope(granted []string, want string) bool {
+	for _, g := range granted {
+		g = strings.TrimSpace(g)
+		if g == want {
+			return true
+		}
+		for _, broader := range impliedBy[want] {
+			if g == broader {
+				return true
+			}
+		}
+	}
+	return false
 }

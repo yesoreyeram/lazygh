@@ -24,5 +24,9 @@ internal/auth         token resolution and the redacting Token type
 - **Commentable lines come from the parser.** `diff.Parse` marks hunk headers and
   "no newline" markers as non-commentable, maps added lines to `RIGHT`/new line numbers, removed
   lines to `LEFT`/old line numbers and context lines to `RIGHT`.
+- **Missing scopes degrade, they don't fail.** `REST.do` turns a 403/404 whose
+  `X-Accepted-OAuth-Scopes` the token lacks into a `github.ScopeError`; the inbox, PR lists and
+  review show the scope and the `gh auth refresh -s …` command instead of a raw API error, a
+  refused submit keeps the draft, and the PR list notes "public repos only" without `repo`.
 - **Sanitise at the edge of rendering.** Every remote string passes through `theme.Sanitize`
   before it is styled.

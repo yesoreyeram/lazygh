@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"strings"
 	"sync"
 )
 
@@ -17,6 +18,9 @@ type Fake struct {
 	GrantedScopes []string
 	Rate          RateLimit
 	Err           error // returned by every call when set
+	// MethodErrs fails single methods, keyed by name ("SubmitReview"); it takes precedence
+	// over Err.
+	MethodErrs map[string]error
 
 	mu        sync.Mutex
 	Calls     []string
@@ -29,6 +33,10 @@ func (f *Fake) record(call string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Calls = append(f.Calls, call)
+	method, _, _ := strings.Cut(call, " ")
+	if err, ok := f.MethodErrs[method]; ok {
+		return err
+	}
 	return f.Err
 }
 

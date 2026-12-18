@@ -284,7 +284,7 @@ func TestMissingScopesAndErrors(t *testing.T) {
 	fake := sampleFake()
 	fake.GrantedScopes = []string{"repo"}
 	h := newHarness(t, fake)
-	h.assertView("Token is missing scopes: read:org, notifications")
+	h.assertView("Token is missing scopes: read:org")
 
 	failing := sampleFake()
 	failing.Err = errors.New("boom")

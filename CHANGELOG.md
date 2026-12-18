@@ -12,5 +12,13 @@ All notable changes to this project are documented here. The format follows
 - Diff review with line comments, suggestions and a submit dialog (approve, request changes,
   comment) that sends all drafts as one review.
 - Token resolution from `LAZYGH_TOKEN`, `GH_TOKEN`/`GITHUB_TOKEN` and the GitHub CLI login.
+- A token without a needed scope no longer breaks a screen: the inbox, PR lists and review say
+  which scope is missing and the `gh auth refresh -s …` command to add it, a refused review keeps
+  its draft, and the PR list notes when only public repositories can be shown (SEC-FR-05).
 - Repo standards: mise tasks, golangci-lint, CI, CodeQL, Dependabot, agent instructions,
   requirement docs.
+
+### Fixed
+
+- The missing-scope warning no longer asks for `notifications` when the token has `repo`, which
+  the notifications API also accepts.
