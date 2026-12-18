@@ -11,7 +11,7 @@ mise run ci                        # lint, race tests, security, build
 
 | Task          | What it runs                                                              |
 | ------------- | ------------------------------------------------------------------------- |
-| `lint`        | `go vet`, golangci-lint (incl. gosec, revive, gocritic rules)             |
+| `lint`        | `go vet`, golangci-lint (incl. gosec, revive, gocritic rules), SHA-pinned actions check |
 | `fix`         | golangci-lint auto-fixes and formatting                                   |
 | `test`        | `go test -race` with coverage                                             |
 | `test:fuzz`   | Go fuzz targets (`FUZZTIME`, default 30s)                                 |

@@ -28,14 +28,15 @@ comments) in the user's terminal. Security requirements take priority over featu
 | SEC-FR-08  | Configured hosts (`--host`, `GH_HOST`, gh's default) are validated: http(s) scheme, DNS name or IPv4 and optional port only; userinfo, query, fragment and backslash are rejected, and an invalid value is an error, never a fall-through. | P0 | Done |
 | SEC-FR-09  | Job log downloads follow GitHub's redirect to log storage only over https (at most two hops) with new requests that carry no credentials, so no storage host, a subdomain of the configured host included, sees the token; at most the last 4 MiB is kept in memory. | P1 | Done |
 | SEC-FR-10  | Unicode bidirectional controls and invisible format characters in remote text (U+061C, U+200B, U+200E/F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+FEFF) are shown as a visible `<U+202E>` marker; line and paragraph separators become spaces. | P1 | Done |
+| SEC-FR-11  | 8-bit C1 introducers (CSI U+009B, OSC U+009D, DCS U+0090, SOS U+0098, PM U+009E, APC U+009F), UTF-8 encoded or as raw bytes, are removed with their whole sequence like the ESC forms; control strings end at BEL, ESC `\` or ST (U+009C). | P0 | Done |
 
 ## Non-functional requirements
 
 | ID          | Requirement                                                                         | Priority | Status |
 | ----------- | ----------------------------------------------------------------------------------- | -------- | ------ |
 | SEC-NFR-01  | gosec, govulncheck and CodeQL (Go and Actions) run in CI.                           | P0       | Done   |
-| SEC-NFR-02  | Dependencies pinned in `go.sum`; Dependabot with a 5-day cooldown; actions pinned by major. | P0 | Done |
+| SEC-NFR-02  | Dependencies pinned in `go.sum`; Dependabot with a 5-day cooldown; actions updated by Dependabot (pinned by SHA, SEC-NFR-06). | P0 | Done |
 | SEC-NFR-03  | `SECURITY.md` with a disclosure process.                                            | P0       | Done   |
 | SEC-NFR-04  | Fuzz targets for the patch parser and the sanitizer.                                | P0       | Done   |
 | SEC-NFR-05  | Release artifacts ship with checksums and build provenance attestations.            | P1       | Todo   |
-| SEC-NFR-06  | Pin third-party actions by commit SHA.                                              | P1       | Todo   |
+| SEC-NFR-06  | Pin third-party actions by commit SHA with a version comment; `mise run lint` fails on an unpinned action. | P1 | Done |

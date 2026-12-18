@@ -36,6 +36,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Escape sequences that start with an 8-bit C1 code (for example U+009B instead of `ESC [`, or
+  an OSC that starts with U+009D and ends with U+009C) are removed whole from remote text, so
+  their parameters no longer appear as stray text such as `31m` (SEC-FR-11, #24).
 - A step's log opens at that step's first error, not a later step's.
 - Progress lines that redraw with carriage returns keep their timestamp, so steps are found in
   the log again.

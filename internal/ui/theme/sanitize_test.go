@@ -18,7 +18,17 @@ func TestSanitize(t *testing.T) {
 		{"osc 52 clipboard", "\x1b]52;c;cm0gLXJmIH4=\x07x", "x"},
 		{"dcs", "\x1bPq#0;2;0;0;0\x1b\\ok", "ok"},
 		{"two byte reset", "\x1bcok", "ok"},
-		{"c1 csi", "a\u009b31mb", "a31mb"},
+		{"c1 csi", "a\u009b31mb", "ab"},
+		{"c1 csi raw byte", "a\x9b31mb", "ab"},
+		{"c1 osc ended by c1 st", "\u009d0;pwned\u009ctitle", "title"},
+		{"c1 osc raw bytes", "\x9d8;;https://evil.test\x9cclick", "click"},
+		{"c1 osc ended by bel", "\u009d52;c;eA==\x07x", "x"},
+		{"esc osc ended by c1 st", "\x1b]0;t\u009cok", "ok"},
+		{"c1 dcs apc pm sos", "\u0090q\u009ca\u009fx\u009cb\u009ey\u009cc\u0098z\u009cd", "abcd"},
+		{"unterminated c1 osc", "abc\u009d0;t", "abc"},
+		{"c1 st inside osc payload rune", "\x1b]0;\u015c\x07ok", "ok"},
+		{"other c1 dropped alone", "a\u0085b\u009cc", "abc"},
+		{"invalid bytes each replaced", "a\xff\xfeb", "a\uFFFD\uFFFDb"},
 		{"c0 and del", "a\x00b\x08c\x7fd\re", "abcde"},
 		{"tab", "a\tb", "a    b"},
 		{"newline flattened", "a\nb", "a b"},
@@ -54,7 +64,7 @@ func TestSanitize(t *testing.T) {
 }
 
 func FuzzSanitize(f *testing.F) {
-	for _, s := range []string{"\x1b[31mx", "\x1b]8;;u\x07y", "\u009b", "a\tb\n", "\xff\xfe", "\u202e\u2066x\u200b"} {
+	for _, s := range []string{"\x1b[31mx", "\x1b]8;;u\x07y", "\u009b", "\x9b1m", "\u009dx\u009cy", "\x9dx\x9cy", "a\tb\n", "\xff\xfe", "\u202e\u2066x\u200b"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, in string) {

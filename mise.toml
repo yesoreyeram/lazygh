@@ -41,8 +41,8 @@ run = "./bin/lazygh"
 # ---------- quality ----------
 
 [tasks.lint]
-description = "go vet and golangci-lint (govet, staticcheck, gosec, errcheck, revive, ...)"
-run = ["go vet ./...", "golangci-lint run ./..."]
+description = "go vet, golangci-lint (govet, staticcheck, gosec, errcheck, revive, ...) and SHA-pinned actions"
+run = ["go vet ./...", "golangci-lint run ./...", "scripts/check-pinned-actions.sh"]
 
 [tasks.fix]
 description = "Auto-fix lint and formatting issues"
