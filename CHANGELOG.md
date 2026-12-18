@@ -24,6 +24,9 @@ All notable changes to this project are documented here. The format follows
   warnings, groups and commands marked by glyph and colour; `n`/`N` jump between errors
   (ACT-FR-03). Only the last 4 MiB of a very long log is kept, and the token never leaves the
   GitHub host when the log is fetched from storage (SEC-FR-09).
+- `r` on a completed workflow run re-runs its failed jobs or all of its jobs; on the jobs screen
+  it can also re-run just the selected job. A `CONFIRM` prompt asks first, `esc` cancels, a run
+  that is still in progress is refused with a note, and the lists reload afterwards (ACT-FR-04).
 - Repo standards: mise tasks, golangci-lint, CI, CodeQL, Dependabot, agent instructions,
   requirement docs.
 

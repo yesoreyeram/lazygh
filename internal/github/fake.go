@@ -117,5 +117,13 @@ func (f *Fake) JobLog(_ context.Context, repo Repo, jobID int64) (JobLog, error)
 	return f.Logs[jobID], f.record(fmt.Sprintf("JobLog %s/%d", repo, jobID))
 }
 
+func (f *Fake) RerunWorkflowRun(_ context.Context, repo Repo, runID int64, scope RerunScope) error {
+	return f.record(fmt.Sprintf("RerunWorkflowRun %s/%d %s", repo, runID, scope))
+}
+
+func (f *Fake) RerunJob(_ context.Context, repo Repo, jobID int64) error {
+	return f.record(fmt.Sprintf("RerunJob %s/%d", repo, jobID))
+}
+
 func (f *Fake) Scopes() []string     { return f.GrantedScopes }
 func (f *Fake) RateLimit() RateLimit { return f.Rate }

@@ -182,6 +182,21 @@ type WorkflowRun struct {
 	UpdatedAt  time.Time
 }
 
+// RerunScope selects which jobs of a completed workflow run run again (ACT-FR-04).
+type RerunScope int
+
+const (
+	RerunFailedJobs RerunScope = iota // failed and cancelled jobs, with the jobs that depend on them
+	RerunAllJobs                      // every job of the run
+)
+
+func (s RerunScope) String() string {
+	if s == RerunAllJobs {
+		return "all jobs"
+	}
+	return "failed jobs"
+}
+
 // RunFilter narrows a repository's workflow runs. HeadSHA selects the runs of one commit,
 // such as a pull request's head.
 type RunFilter struct {
@@ -232,6 +247,8 @@ type Client interface {
 	WorkflowRuns(ctx context.Context, repo Repo, filter RunFilter) ([]WorkflowRun, error)
 	WorkflowJobs(ctx context.Context, repo Repo, runID int64) ([]WorkflowJob, error)
 	JobLog(ctx context.Context, repo Repo, jobID int64) (JobLog, error)
+	RerunWorkflowRun(ctx context.Context, repo Repo, runID int64, scope RerunScope) error
+	RerunJob(ctx context.Context, repo Repo, jobID int64) error
 	// Scopes are the OAuth scopes reported by the last response (empty for fine-grained tokens).
 	Scopes() []string
 	RateLimit() RateLimit

@@ -126,3 +126,26 @@ func timeOrZero(t *time.Time) time.Time {
 	}
 	return *t
 }
+
+// RerunWorkflowRun starts a new attempt of a completed run with its failed jobs or all of its
+// jobs (ACT-FR-04). GitHub refuses runs that are still in progress.
+func (c *REST) RerunWorkflowRun(ctx context.Context, repo Repo, runID int64, scope RerunScope) error {
+	endpoint := "rerun-failed-jobs"
+	if scope == RerunAllJobs {
+		endpoint = "rerun"
+	}
+	path := fmt.Sprintf("%s/actions/runs/%d/%s", repoPath(repo), runID, endpoint)
+	if err := c.do(ctx, http.MethodPost, path, nil, nil); err != nil {
+		return fmt.Errorf("re-run %s of run %d in %s: %w", scope, runID, repo, err)
+	}
+	return nil
+}
+
+// RerunJob re-runs one completed job and the jobs that depend on it (ACT-FR-04).
+func (c *REST) RerunJob(ctx context.Context, repo Repo, jobID int64) error {
+	path := fmt.Sprintf("%s/actions/jobs/%d/rerun", repoPath(repo), jobID)
+	if err := c.do(ctx, http.MethodPost, path, nil, nil); err != nil {
+		return fmt.Errorf("re-run job %d in %s: %w", jobID, repo, err)
+	}
+	return nil
+}

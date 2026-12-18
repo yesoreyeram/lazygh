@@ -7,7 +7,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/yesoreyeram/lazygh/internal/github"
 )
@@ -73,11 +72,7 @@ func TestListsFollowWindowSize(t *testing.T) {
 	h.key("G")
 	h.send(tea.WindowSizeMsg{Width: 80, Height: 24})
 	h.assertView("item 60")
-	for _, line := range strings.Split(h.view(), "\n") {
-		if w := ansi.StringWidth(line); w > 80 {
-			t.Errorf("line wider than 80 cells (%d): %q", w, line)
-		}
-	}
+	assertFits(t, h, 80)
 }
 
 // assertSelectedRow checks that want is on screen and that the rows after it are too, so the

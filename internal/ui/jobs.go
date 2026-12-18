@@ -28,6 +28,7 @@ type jobsModel struct {
 	rows    []jobRow
 	cursor  listCursor
 	height  int // rows of the screen body, set by resize
+	prompt  rerunPrompt
 	loading bool
 	loaded  bool
 	err     error
@@ -112,14 +113,26 @@ func flattenJobs(jobs []github.WorkflowJob) []jobRow {
 	return rows
 }
 
+// refresh reloads the jobs, keeping them on screen meanwhile.
+func (m jobsModel) refresh() (jobsModel, tea.Cmd) {
+	m.loading = true
+	return m, m.load()
+}
+
 func (m jobsModel) handleKey(key string) (jobsModel, tea.Cmd) {
+	if m.prompt.active() {
+		var cmd tea.Cmd
+		m.prompt, cmd = m.prompt.handleKey(key, m.deps)
+		return m, cmd
+	}
 	if m.cursor.handleKey(key, len(m.rows), m.visibleRows()) {
 		return m, nil
 	}
 	switch key {
 	case "R":
-		m.loading = true
-		return m, m.load()
+		return m.refresh()
+	case "r":
+		return m.askRerun()
 	case "f", "F":
 		return m.jumpToFailure(key == "f")
 	case "o":
@@ -145,6 +158,24 @@ func (m jobsModel) openLog() tea.Cmd {
 	}
 	run := m.run
 	return func() tea.Msg { return openLogMsg{run: run, job: job, step: step} }
+}
+
+// askRerun opens the re-run prompt once every job has completed, offering the selected job on
+// its own besides the run's failed or all jobs (ACT-FR-04).
+func (m jobsModel) askRerun() (jobsModel, tea.Cmd) {
+	if !m.loaded || len(m.jobs) == 0 {
+		return m, nil
+	}
+	failed := false
+	for _, job := range m.jobs {
+		if job.Status != github.RunCompleted {
+			return m, stillRunning(m.run)
+		}
+		failed = failed || rerunsFailed(job.Conclusion)
+	}
+	job := m.jobs[m.rows[m.cursor.pos].job]
+	m.prompt = newRerunPrompt(m.run, failed, &job)
+	return m, nil
 }
 
 func (m jobsModel) jumpToFailure(forward bool) (jobsModel, tea.Cmd) {
@@ -210,15 +241,15 @@ func (m jobsModel) Title() string {
 
 // runLabel names the run, e.g. "CI #42".
 func (m jobsModel) runLabel() string {
-	if m.run.Number > 0 {
-		return fmt.Sprintf("%s #%d", m.run.Workflow, m.run.Number)
-	}
-	return m.run.Workflow
+	return runLabel(m.run)
 }
 
 func (m jobsModel) Hints() []theme.Hint {
+	if m.prompt.active() {
+		return m.prompt.Hints()
+	}
 	return []theme.Hint{
-		{Key: "enter", Desc: "log"}, {Key: "f/F", Desc: "next/prev failure"}, {Key: "o", Desc: "browser"},
+		{Key: "enter", Desc: "log"}, {Key: "f/F", Desc: "next/prev failure"}, {Key: "r", Desc: "re-run"}, {Key: "o", Desc: "browser"},
 		{Key: "R", Desc: "refresh"}, {Key: "esc", Desc: "runs"},
 	}
 }

@@ -94,3 +94,48 @@ func TestWorkflowJobsWrapsErrors(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestRerunWorkflowRun(t *testing.T) {
+	for _, tc := range []struct {
+		scope    RerunScope
+		wantPath string
+	}{
+		{RerunFailedJobs, "/repos/o/r/actions/runs/9000000001/rerun-failed-jobs"},
+		{RerunAllJobs, "/repos/o/r/actions/runs/9000000001/rerun"},
+	} {
+		t.Run(tc.scope.String(), func(t *testing.T) {
+			c, fake := newTestClient(t, map[string]string{"POST " + tc.wantPath: "{}"})
+			if err := c.RerunWorkflowRun(context.Background(), Repo{"o", "r"}, 9000000001, tc.scope); err != nil {
+				t.Fatal(err)
+			}
+			req := fake.last()
+			if req.Method != http.MethodPost || req.Path != tc.wantPath || req.Query != "" || req.Body != "" {
+				t.Errorf("request = %s %s?%s body %q", req.Method, req.Path, req.Query, req.Body)
+			}
+			if len(fake.requests) != 1 {
+				t.Errorf("requests = %d, want 1", len(fake.requests))
+			}
+		})
+	}
+}
+
+func TestRerunJob(t *testing.T) {
+	c, fake := newTestClient(t, map[string]string{"POST /repos/o/r/actions/jobs/502/rerun": "{}"})
+	if err := c.RerunJob(context.Background(), Repo{"o", "r"}, 502); err != nil {
+		t.Fatal(err)
+	}
+	if req := fake.last(); req.Method != http.MethodPost || req.Path != "/repos/o/r/actions/jobs/502/rerun" || req.Body != "" {
+		t.Errorf("request = %s %s body %q", req.Method, req.Path, req.Body)
+	}
+}
+
+func TestRerunErrorsNameTheRun(t *testing.T) {
+	c, _ := newTestClient(t, map[string]string{}) // every request is a 404
+	err := c.RerunWorkflowRun(context.Background(), Repo{"o", "r"}, 7, RerunFailedJobs)
+	if err == nil || !strings.Contains(err.Error(), "re-run failed jobs of run 7 in o/r") {
+		t.Errorf("err = %v", err)
+	}
+	if err := c.RerunJob(context.Background(), Repo{"o", "r"}, 8); err == nil || !strings.Contains(err.Error(), "re-run job 8 in o/r") {
+		t.Errorf("err = %v", err)
+	}
+}

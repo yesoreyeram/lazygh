@@ -38,6 +38,7 @@ type runsModel struct {
 	items   []github.WorkflowRun
 	cursor  listCursor
 	height  int // rows of the screen body, set by resize
+	prompt  rerunPrompt
 	loading bool
 	loaded  bool
 	err     error
@@ -103,14 +104,26 @@ func (m runsModel) update(msg tea.Msg) (runsModel, tea.Cmd) {
 	return m, nil
 }
 
+// refresh reloads the runs, keeping the list on screen meanwhile.
+func (m runsModel) refresh() (runsModel, tea.Cmd) {
+	m.loading = true
+	return m, m.load()
+}
+
 func (m runsModel) handleKey(key string) (runsModel, tea.Cmd) {
+	if m.prompt.active() {
+		var cmd tea.Cmd
+		m.prompt, cmd = m.prompt.handleKey(key, m.deps)
+		return m, cmd
+	}
 	if m.cursor.handleKey(key, len(m.items), m.visibleRows()) {
 		return m, nil
 	}
 	switch key {
 	case "R":
-		m.loading = true
-		return m, m.load()
+		return m.refresh()
+	case "r":
+		return m.askRerun()
 	case "o":
 		if run, ok := m.selected(); ok {
 			return m, m.deps.openURLCmd(m.deps.runURL(run.Repo, run.ID))
@@ -120,6 +133,19 @@ func (m runsModel) handleKey(key string) (runsModel, tea.Cmd) {
 			return m, func() tea.Msg { return openJobsMsg{run: run} }
 		}
 	}
+	return m, nil
+}
+
+// askRerun opens the re-run prompt for the selected run once it has completed (ACT-FR-04).
+func (m runsModel) askRerun() (runsModel, tea.Cmd) {
+	run, ok := m.selected()
+	if !ok {
+		return m, nil
+	}
+	if run.Status != github.RunCompleted {
+		return m, stillRunning(run)
+	}
+	m.prompt = newRerunPrompt(run, rerunsFailed(run.Conclusion), nil)
 	return m, nil
 }
 
@@ -139,7 +165,10 @@ func (m runsModel) Title() string {
 }
 
 func (m runsModel) Hints() []theme.Hint {
-	return []theme.Hint{{Key: "enter", Desc: "jobs"}, {Key: "o", Desc: "browser"}, {Key: "R", Desc: "refresh"}, {Key: "esc", Desc: "back"}}
+	if m.prompt.active() {
+		return m.prompt.Hints()
+	}
+	return []theme.Hint{{Key: "enter", Desc: "jobs"}, {Key: "r", Desc: "re-run"}, {Key: "o", Desc: "browser"}, {Key: "R", Desc: "refresh"}, {Key: "esc", Desc: "back"}}
 }
 
 // View draws the screen as one titled panel.

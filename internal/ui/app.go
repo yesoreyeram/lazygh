@@ -144,6 +144,8 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.review.load()
 	case closeReviewMsg:
 		return a.closeReview(msg.refresh)
+	case rerunDoneMsg:
+		return a.handleRerunDone(msg)
 	case tea.KeyPressMsg:
 		return a.handleKey(msg)
 	}
@@ -205,10 +207,8 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if a.commandMode {
 		return a.updateCommand(msg)
 	}
-	if a.screen == screenReview && a.review.CapturesInput() {
-		var cmd tea.Cmd
-		a.review, cmd = a.review.Update(msg)
-		return a, cmd
+	if a.capturesInput() {
+		return a.updateScreen(msg)
 	}
 	if a.showHelp {
 		if key == "esc" || key == "?" || key == "q" {
@@ -245,6 +245,11 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 	}
+	return a.updateScreen(msg)
+}
+
+// updateScreen hands a message to the model of the current screen.
+func (a App) updateScreen(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch a.screen {
 	case screenInbox:
@@ -261,6 +266,44 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		a.log, cmd = a.log.Update(msg)
 	}
 	return a, cmd
+}
+
+// capturesInput reports whether the current screen takes every key: a text field of the
+// review, or a confirmation prompt.
+func (a App) capturesInput() bool {
+	if a.screen == screenReview {
+		return a.review.CapturesInput()
+	}
+	_, ok := a.activePrompt()
+	return ok
+}
+
+// activePrompt is the re-run prompt open on the current screen, if any.
+func (a App) activePrompt() (rerunPrompt, bool) {
+	switch a.screen {
+	case screenRuns:
+		return a.runs.prompt, a.runs.prompt.active()
+	case screenJobs:
+		return a.jobs.prompt, a.jobs.prompt.active()
+	}
+	return rerunPrompt{}, false
+}
+
+// handleRerunDone reports a re-run and reloads the runs and the jobs of the re-run run so the
+// new attempt shows up (ACT-FR-04).
+func (a App) handleRerunDone(msg rerunDoneMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		return a, errStatus(msg.err)
+	}
+	a.status, a.statusErr = "re-run requested: "+msg.req.label, false
+	var runsCmd, jobsCmd tea.Cmd
+	if a.runs.target.repo == msg.req.repo {
+		a.runs, runsCmd = a.runs.refresh()
+	}
+	if a.jobs.run.ID == msg.req.runID {
+		a.jobs, jobsCmd = a.jobs.refresh()
+	}
+	return a, tea.Batch(runsCmd, jobsCmd)
 }
 
 // pendingDraft reports whether an open review holds comments that leaving it would lose.
@@ -458,7 +501,7 @@ func (a App) headerLine() string {
 
 func (a App) hintsLine() string {
 	hints := a.currentHints()
-	if a.screen != screenReview || !a.review.CapturesInput() {
+	if !a.capturesInput() {
 		hints = append(append([]theme.Hint{}, hints...), globalHints...)
 	}
 	return " " + theme.Hints(hints, a.width-1)
@@ -472,13 +515,21 @@ func (a App) footerLine() string {
 	if a.commandMode {
 		mode, style = "COMMAND", theme.Accent
 	}
+	prompt, prompting := a.activePrompt()
+	if prompting {
+		mode, style = "CONFIRM", theme.Key
+	}
 	left := theme.Badge(mode, style) + " "
 	if a.commandMode {
 		return left + a.command.View()
 	}
-	left += theme.Muted.Render(a.breadcrumb())
+	if prompting {
+		left += theme.Bold.Render(prompt.Question())
+	} else {
+		left += theme.Muted.Render(a.breadcrumb())
+	}
 	right := ""
-	if a.status != "" {
+	if a.status != "" && !prompting { // an earlier status would read as the prompt's answer
 		if a.statusErr {
 			right = theme.Bad.Render("✗ " + theme.Sanitize(a.status))
 		} else {
