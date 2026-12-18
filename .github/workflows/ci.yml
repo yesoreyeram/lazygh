@@ -41,6 +41,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@v3
+        with:
+          # Tests only need Go; skipping the lint and security tools keeps Windows and macOS
+          # runners from installing tools they don't use.
+          install_args: go
       - run: mise run test
       - name: Fuzz parsers
         if: matrix.os == 'ubuntu-latest'
