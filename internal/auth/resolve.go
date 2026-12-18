@@ -34,22 +34,35 @@ type Resolver struct {
 	GHDefaultHost func() (host, source string)
 }
 
-// Host picks the host: the flag value, then GH_HOST, then gh's default, then github.com.
-func (r Resolver) Host(flagHost string) string {
-	if h := normalizeHost(flagHost); h != "" {
-		return h
-	}
-	if r.Getenv != nil {
-		if h := normalizeHost(r.Getenv("GH_HOST")); h != "" {
-			return h
+// Host picks the host: the flag value, then GH_HOST, then gh's default, then github.com. The
+// first non-empty source must be a valid host (ParseHost); an invalid value is an error rather
+// than a silent fall-through, so a typo never sends the token somewhere unexpected.
+func (r Resolver) Host(flagHost string) (string, error) {
+	for _, c := range r.hostCandidates(flagHost) {
+		h, err := ParseHost(c.value)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", c.source, err)
 		}
+		if h != "" {
+			return h, nil
+		}
+	}
+	return DefaultHost, nil
+}
+
+// hostSource is one place a host can come from, in priority order.
+type hostSource struct{ source, value string }
+
+func (r Resolver) hostCandidates(flagHost string) []hostSource {
+	candidates := []hostSource{{source: "--host", value: flagHost}}
+	if r.Getenv != nil {
+		candidates = append(candidates, hostSource{source: "GH_HOST", value: r.Getenv("GH_HOST")})
 	}
 	if r.GHDefaultHost != nil {
-		if h, _ := r.GHDefaultHost(); normalizeHost(h) != "" {
-			return normalizeHost(h)
-		}
+		h, source := r.GHDefaultHost()
+		candidates = append(candidates, hostSource{source: "gh default host (" + source + ")", value: h})
 	}
-	return DefaultHost
+	return candidates
 }
 
 // Resolve returns credentials for host, trying LAZYGH_TOKEN first and then gh's sources.
@@ -65,18 +78,6 @@ func (r Resolver) Resolve(host string) (Credentials, error) {
 		}
 	}
 	return Credentials{}, fmt.Errorf("%w for %s: run `gh auth login --hostname %s` or set %s", ErrNoToken, host, host, EnvVar)
-}
-
-// normalizeHost strips a scheme, path and trailing slash so "https://ghe.example.com/" and
-// "ghe.example.com" mean the same host.
-func normalizeHost(h string) string {
-	h = strings.TrimSpace(strings.ToLower(h))
-	h = strings.TrimPrefix(h, "https://")
-	h = strings.TrimPrefix(h, "http://")
-	if i := strings.IndexByte(h, '/'); i >= 0 {
-		h = h[:i]
-	}
-	return h
 }
 
 // RequiredScopes are the classic OAuth scopes lazygh needs for every feature.

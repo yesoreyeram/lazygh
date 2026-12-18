@@ -25,6 +25,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `--host`, `GH_HOST` and gh's default host are validated before the token is used: a value such
+  as `github.com@attacker.example` (userinfo), a query, a fragment or a non-http(s) scheme is
+  refused with an error instead of reaching the API client (SEC-FR-08).
 - `GH_DEBUG` no longer makes the API client print request logs, headers included, under the TUI
   (SEC-FR-07).
 - `o` on discussion, release, CI and commit notifications opens the right page instead of a

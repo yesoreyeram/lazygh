@@ -48,7 +48,11 @@ func run(args []string) error {
 		GHToken:       ghauth.TokenForHost,
 		GHDefaultHost: ghauth.DefaultHost,
 	}
-	creds, err := resolver.Resolve(resolver.Host(*host))
+	apiHost, err := resolver.Host(*host)
+	if err != nil {
+		return err
+	}
+	creds, err := resolver.Resolve(apiHost)
 	if err != nil {
 		return err
 	}

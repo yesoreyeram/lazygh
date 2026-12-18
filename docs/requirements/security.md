@@ -22,6 +22,7 @@ comments) in the user's terminal. Security requirements take priority over featu
 | SEC-FR-05  | Missing scopes degrade features with a clear message instead of failing (AUTH-FR-04).         | P0       | Done   |
 | SEC-FR-06  | Repository names typed by the user or read from payloads are validated (`owner/name`, GitHub name characters, no `.`/`..`) before they reach an API path. | P0 | Done |
 | SEC-FR-07  | Request logging is never written under the TUI: go-gh's `GH_DEBUG` logging (headers and bodies) is ignored. | P0 | Done |
+| SEC-FR-08  | Configured hosts (`--host`, `GH_HOST`, gh's default) are validated: http(s) scheme, DNS name or IPv4 and optional port only; userinfo, query, fragment and backslash are rejected, and an invalid value is an error, never a fall-through. | P0 | Done |
 
 ## Non-functional requirements
 
