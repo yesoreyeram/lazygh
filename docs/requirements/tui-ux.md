@@ -1,0 +1,20 @@
+# Terminal UI and UX
+
+## Functional requirements
+
+| ID         | Requirement                                                                                          | Priority | Status |
+| ---------- | ---------------------------------------------------------------------------------------------------- | -------- | ------ |
+| TUI-FR-01  | Header with logo, host, login and API quota; footer with mode, breadcrumb and status or error.       | P0       | Done   |
+| TUI-FR-02  | `:` command bar switches resources (`:inbox`, `:prs`, `:q`).                                         | P0       | Done   |
+| TUI-FR-03  | `?` help overlay lists every key for the current screen.                                             | P0       | Done   |
+| TUI-FR-04  | `esc` goes back; `q` quits from top-level screens; `ctrl+c` always quits.                            | P0       | Done   |
+| TUI-FR-05  | `/` filters the current list.                                                                        | P1       | Todo   |
+| TUI-FR-06  | Configurable key bindings and theme (`~/.config/lazygh/config.yaml`).                                | P2       | Todo   |
+
+## Non-functional requirements
+
+| ID          | Requirement                                                                     | Priority | Status |
+| ----------- | ------------------------------------------------------------------------------- | -------- | ------ |
+| TUI-NFR-01  | Usable at 80×24; tables truncate with `…` instead of wrapping.                  | P0       | Done   |
+| TUI-NFR-02  | Meaning never by colour alone (glyphs ✓ ✗ ● ○); `NO_COLOR` respected.           | P0       | Done   |
+| TUI-NFR-03  | `Update` never blocks; all I/O runs in commands with a visible loading state.   | P0       | Done   |

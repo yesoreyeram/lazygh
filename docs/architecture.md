@@ -1,0 +1,28 @@
+# Architecture
+
+```
+cmd/lazygh            flags → auth.Resolve → github.NewREST → ui.New → tea.Program
+   │
+internal/ui           Bubble Tea models (app shell, inbox, prs, review, submit, help)
+   │  tea.Cmd → typed messages; Update never does I/O
+internal/review       pending review: draft comments keyed by file/line/side, verdict, body
+internal/diff         unified patch → rows with old/new line numbers and commentable side
+   │
+internal/github       Client interface (consumer-facing) · REST implementation (go-gh) · Fake
+   │  rate-limit and scope headers captured by a RoundTripper
+internal/auth         token resolution and the redacting Token type
+```
+
+## Key decisions
+
+- **GitHub APIs through go-gh, not the gh binary.** One process, shared HTTP client, typed
+  responses, control over headers and caching. go-gh also gives gh's auth and host config.
+- **Local drafts, one submit.** Comments are kept in `review.Draft` and sent in a single
+  `POST /repos/{o}/{r}/pulls/{n}/reviews` with `commit_id`, `event`, `body` and `comments[]`
+  (`path`, `line`, `side`). Nothing reaches GitHub before submit, so a network drop can't leave a
+  half-sent review.
+- **Commentable lines come from the parser.** `diff.Parse` marks hunk headers and
+  "no newline" markers as non-commentable, maps added lines to `RIGHT`/new line numbers, removed
+  lines to `LEFT`/old line numbers and context lines to `RIGHT`.
+- **Sanitise at the edge of rendering.** Every remote string passes through `theme.Sanitize`
+  before it is styled.

@@ -1,0 +1,80 @@
+# Toolchain and task runner. Install mise (https://mise.jdx.dev), then:
+#   mise install        # tools below
+#   mise run setup      # dependencies
+#   mise tasks          # list tasks
+#   mise run ci         # everything CI runs, locally
+
+[tools]
+go = "1.27.5"
+golangci-lint = "2.16.0"
+"go:github.com/securego/gosec/v2/cmd/gosec" = "2.30.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
+
+[env]
+GOTOOLCHAIN = "local"
+CGO_ENABLED = "0"
+
+[settings]
+experimental = true
+
+# ---------- setup ----------
+
+[tasks.setup]
+description = "Download Go module dependencies"
+run = "go mod download"
+
+# ---------- build ----------
+
+[tasks.build]
+description = "Build ./bin/lazygh for the current platform"
+run = "go build -trimpath -ldflags='-s -w' -o bin/lazygh ./cmd/lazygh"
+
+[tasks."build:all"]
+description = "Cross-compile for linux, darwin and windows (amd64, arm64) into ./dist"
+run = "scripts/build-all.sh"
+
+[tasks.run]
+description = "Build and run lazygh"
+depends = ["build"]
+run = "./bin/lazygh"
+
+# ---------- quality ----------
+
+[tasks.lint]
+description = "go vet and golangci-lint (govet, staticcheck, gosec, errcheck, revive, ...)"
+run = ["go vet ./...", "golangci-lint run ./..."]
+
+[tasks.fix]
+description = "Auto-fix lint and formatting issues"
+run = ["golangci-lint run --fix ./...", "golangci-lint fmt ./..."]
+
+# ---------- tests ----------
+
+[tasks.test]
+description = "Unit tests with the race detector and coverage"
+env = { CGO_ENABLED = "1" }
+run = "go test -race -count=1 -coverprofile=coverage.out ./..."
+
+[tasks."test:fuzz"]
+description = "Short fuzz run for parsers (FUZZTIME per target, default 30s)"
+run = "go test -run='^$' -fuzz=FuzzParsePatch -fuzztime=${FUZZTIME:-30s} ./internal/diff"
+
+# ---------- security ----------
+
+[tasks.gosec]
+description = "gosec static security scan"
+run = "gosec -quiet ./..."
+
+[tasks.govulncheck]
+description = "Known Go vulnerabilities reachable from our code"
+run = "govulncheck ./..."
+
+[tasks.security]
+description = "All security checks"
+depends = ["gosec", "govulncheck"]
+
+# ---------- aggregate ----------
+
+[tasks.ci]
+description = "Everything CI runs: lint, tests, security, build"
+depends = ["lint", "test", "security", "build"]

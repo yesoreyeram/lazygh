@@ -1,0 +1,31 @@
+version: 2
+updates:
+  - package-ecosystem: 'gomod'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    # Wait 5 days before updating to help circumvent supply chain attacks
+    cooldown:
+      default-days: 5
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+    groups:
+      charm:
+        patterns:
+          - 'charm.land/*'
+          - 'github.com/charmbracelet/*'
+      golang-x:
+        patterns:
+          - 'golang.org/x/*'
+
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    cooldown:
+      default-days: 5
+    commit-message:
+      prefix: 'chore(ci)'
+    open-pull-requests-limit: 5

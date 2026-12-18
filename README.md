@@ -1,1 +1,44 @@
 # lazygh
+
+A k9s-style terminal UI for day-to-day GitHub work: triage notifications, work through your review
+queue, review pull requests line by line, and approve or request changes without leaving the
+terminal.
+
+> Status: MVP on the `mvp` branch. Expect breaking changes.
+
+## Install
+
+```bash
+go install github.com/yesoreyeram/lazygh/cmd/lazygh@mvp
+```
+
+Or build from source with [mise](https://mise.jdx.dev): `mise install && mise run build`.
+
+## Sign in
+
+lazygh reuses your existing credentials, in this order:
+
+1. `LAZYGH_TOKEN`
+2. `GH_TOKEN` / `GITHUB_TOKEN` (`GH_ENTERPRISE_TOKEN` for Enterprise Server)
+3. The GitHub CLI's stored login (`gh auth login`)
+
+The token needs the `repo`, `read:org` and `notifications` scopes. Fine-grained tokens can't read
+notifications, so use `gh auth login` or a classic token. For GitHub Enterprise Server pass
+`--host ghe.example.com` (or set `GH_HOST`).
+
+## Screens and keys
+
+| Screen            | Open with             | Keys                                                                 |
+| ----------------- | --------------------- | -------------------------------------------------------------------- |
+| Notifications     | `:inbox` (start)      | `enter` review · `d` done · `r` read · `o` browser · `R` refresh     |
+| Pull requests     | `:prs`                | `tab` review-requested / authored · `enter` review · `o` browser     |
+| Diff review       | `enter` on a PR       | `j/k` line · `]`/`[` file · `c` comment · `s` suggest · `x` delete draft · `S` submit |
+| Submit review     | `S` in review         | `1` approve · `2` request changes · `3` comment · `ctrl+s` send       |
+
+Everywhere: `:` command bar · `?` help · `esc` back · `q` quit · `ctrl+c` exit.
+
+## Development
+
+See [docs/development.md](docs/development.md), [docs/architecture.md](docs/architecture.md) and
+[docs/requirements](docs/requirements/README.md). Contributors and coding agents start with
+[AGENTS.md](AGENTS.md).

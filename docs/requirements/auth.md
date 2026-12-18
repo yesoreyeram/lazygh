@@ -1,0 +1,24 @@
+# Authentication and contexts
+
+lazygh reuses existing credentials before asking the user to sign in. The notifications API only
+accepts classic-scope tokens (classic PATs or OAuth app tokens such as gh's), not fine-grained PATs
+or GitHub App tokens.
+
+## Functional requirements
+
+| ID          | Requirement                                                                                                                   | Priority | Status |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------- | -------- | ------ |
+| AUTH-FR-01  | Resolve a token per host in order: `LAZYGH_TOKEN`, then go-gh (`GH_TOKEN`/`GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, gh config, keyring). No token flag (it would leak into shell history). | P0 | Done |
+| AUTH-FR-02  | `--host` flag and `GH_HOST` select github.com or a GitHub Enterprise Server host.                                             | P0       | Done   |
+| AUTH-FR-03  | Validate the token on start (`GET /user`), show the login in the header, and fail with an actionable message.                 | P0       | Done   |
+| AUTH-FR-04  | Read granted scopes (`X-OAuth-Scopes`) and warn when `repo`, `read:org` or `notifications` is missing.                       | P0       | Done   |
+| AUTH-FR-05  | OAuth device flow login inside the TUI when no token is found.                                                                | P1       | Todo   |
+| AUTH-FR-06  | `:ctx` view to switch between hosts and accounts.                                                                             | P1       | Todo   |
+| AUTH-FR-07  | Detect SAML SSO enforcement (`X-GitHub-SSO`) and show the authorization link.                                                 | P1       | Todo   |
+
+## Non-functional requirements
+
+| ID          | Requirement                                                                                    | Priority | Status |
+| ----------- | ---------------------------------------------------------------------------------------------- | -------- | ------ |
+| AUTH-NFR-01 | Tokens are held in a type whose `String`, `GoString` and `Format` redact the value.           | P0       | Done   |
+| AUTH-NFR-02 | Tokens obtained by lazygh (device flow) are stored only in the OS keyring.                     | P1       | Todo   |

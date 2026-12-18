@@ -1,0 +1,9 @@
+/bin/
+/dist/
+coverage.out
+*.test
+*.prof
+testdata/fuzz/**/corpus-local/
+.DS_Store
+.idea/
+.vscode/
