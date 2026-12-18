@@ -1,0 +1,77 @@
+package github
+
+import (
+	"context"
+	"sync"
+)
+
+// Fake is an in-memory Client for tests. Set the fields to control responses; Calls and
+// Submitted record what the code under test did.
+type Fake struct {
+	ViewerResult  Viewer
+	Inbox         []Notification
+	ReviewQueue   []PullRequest
+	Authored      []PullRequest
+	Details       map[int]PullRequestDetail
+	Files         map[int][]ChangedFile
+	GrantedScopes []string
+	Rate          RateLimit
+	Err           error // returned by every call when set
+
+	mu        sync.Mutex
+	Calls     []string
+	Submitted []ReviewSubmission
+}
+
+var _ Client = (*Fake)(nil)
+
+func (f *Fake) record(call string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, call)
+	return f.Err
+}
+
+func (f *Fake) Viewer(context.Context) (Viewer, error) {
+	return f.ViewerResult, f.record("Viewer")
+}
+
+func (f *Fake) Notifications(context.Context) ([]Notification, error) {
+	return f.Inbox, f.record("Notifications")
+}
+
+func (f *Fake) MarkThreadRead(_ context.Context, id string) error {
+	return f.record("MarkThreadRead " + id)
+}
+
+func (f *Fake) MarkThreadDone(_ context.Context, id string) error {
+	return f.record("MarkThreadDone " + id)
+}
+
+func (f *Fake) PullRequests(_ context.Context, q PRQuery) ([]PullRequest, error) {
+	if q == PRAuthored {
+		return f.Authored, f.record("PullRequests authored")
+	}
+	return f.ReviewQueue, f.record("PullRequests review-requested")
+}
+
+func (f *Fake) PullRequest(_ context.Context, _ Repo, n int) (PullRequestDetail, error) {
+	return f.Details[n], f.record("PullRequest")
+}
+
+func (f *Fake) PullRequestFiles(_ context.Context, _ Repo, n int) ([]ChangedFile, error) {
+	return f.Files[n], f.record("PullRequestFiles")
+}
+
+func (f *Fake) SubmitReview(_ context.Context, _ Repo, _ int, r ReviewSubmission) error {
+	if err := f.record("SubmitReview"); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Submitted = append(f.Submitted, r)
+	return nil
+}
+
+func (f *Fake) Scopes() []string     { return f.GrantedScopes }
+func (f *Fake) RateLimit() RateLimit { return f.Rate }

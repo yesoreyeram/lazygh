@@ -1,0 +1,143 @@
+// Package github is lazygh's only gateway to the GitHub API. The UI depends on the Client
+// interface; REST implements it with go-gh and Fake implements it for tests.
+package github
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Repo identifies a repository.
+type Repo struct {
+	Owner string
+	Name  string
+}
+
+func (r Repo) String() string {
+	return r.Owner + "/" + r.Name
+}
+
+// ParseRepo parses "owner/name".
+func ParseRepo(s string) (Repo, error) {
+	owner, name, ok := strings.Cut(s, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return Repo{}, fmt.Errorf("invalid repository %q, want owner/name", s)
+	}
+	return Repo{Owner: owner, Name: name}, nil
+}
+
+// Notification is one inbox thread.
+type Notification struct {
+	ID        string
+	Repo      Repo
+	Reason    string // review_requested, mention, author, ci_activity, ...
+	Type      string // PullRequest, Issue, CheckSuite, Release, Discussion, ...
+	Title     string
+	Number    int // PR or issue number, 0 when the subject has none
+	Unread    bool
+	UpdatedAt time.Time
+}
+
+// IsPullRequest reports whether the thread is about a pull request.
+func (n Notification) IsPullRequest() bool {
+	return n.Type == "PullRequest" && n.Number > 0
+}
+
+// PullRequest is a PR as shown in lists.
+type PullRequest struct {
+	Repo      Repo
+	Number    int
+	Title     string
+	Author    string
+	Draft     bool
+	UpdatedAt time.Time
+	URL       string // html_url, display and browser only
+}
+
+// PullRequestDetail adds what the review screen needs.
+type PullRequestDetail struct {
+	PullRequest
+	HeadSHA   string
+	Body      string
+	Additions int
+	Deletions int
+}
+
+// ChangedFile is one file in a PR. Patch is empty for binary or very large files.
+type ChangedFile struct {
+	Filename  string
+	Status    string // added, removed, modified, renamed, ...
+	Additions int
+	Deletions int
+	Patch     string
+}
+
+// ReviewEvent is the verdict of a submitted review.
+type ReviewEvent string
+
+const (
+	EventApprove        ReviewEvent = "APPROVE"
+	EventRequestChanges ReviewEvent = "REQUEST_CHANGES"
+	EventComment        ReviewEvent = "COMMENT"
+)
+
+// Side is the side of the diff a comment is anchored to.
+type Side string
+
+const (
+	SideLeft  Side = "LEFT"  // removed lines, old file numbering
+	SideRight Side = "RIGHT" // added and context lines, new file numbering
+)
+
+// ReviewComment is a line comment inside a review.
+type ReviewComment struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Side Side   `json:"side"`
+	Body string `json:"body"`
+}
+
+// ReviewSubmission is one review sent in a single request.
+type ReviewSubmission struct {
+	CommitID string          `json:"commit_id"`
+	Event    ReviewEvent     `json:"event"`
+	Body     string          `json:"body,omitempty"`
+	Comments []ReviewComment `json:"comments,omitempty"`
+}
+
+// Viewer is the signed-in user.
+type Viewer struct {
+	Login string
+}
+
+// RateLimit is the latest quota GitHub reported.
+type RateLimit struct {
+	Limit     int
+	Remaining int
+	Known     bool
+}
+
+// PRQuery selects a pull request list.
+type PRQuery int
+
+const (
+	PRReviewRequested PRQuery = iota // open PRs requesting the viewer's review
+	PRAuthored                       // open PRs authored by the viewer
+)
+
+// Client is everything the UI needs from GitHub.
+type Client interface {
+	Viewer(ctx context.Context) (Viewer, error)
+	Notifications(ctx context.Context) ([]Notification, error)
+	MarkThreadRead(ctx context.Context, threadID string) error
+	MarkThreadDone(ctx context.Context, threadID string) error
+	PullRequests(ctx context.Context, query PRQuery) ([]PullRequest, error)
+	PullRequest(ctx context.Context, repo Repo, number int) (PullRequestDetail, error)
+	PullRequestFiles(ctx context.Context, repo Repo, number int) ([]ChangedFile, error)
+	SubmitReview(ctx context.Context, repo Repo, number int, review ReviewSubmission) error
+	// Scopes are the OAuth scopes reported by the last response (empty for fine-grained tokens).
+	Scopes() []string
+	RateLimit() RateLimit
+}
