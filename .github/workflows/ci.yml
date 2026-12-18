@@ -41,11 +41,25 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@v3
+        if: runner.os != 'Windows'
         with:
-          # Tests only need Go; skipping the lint and security tools keeps Windows and macOS
-          # runners from installing tools they don't use.
+          # Tests only need Go; skipping the lint and security tools keeps macOS runners from
+          # installing tools they don't use.
           install_args: go
       - run: mise run test
+        if: runner.os != 'Windows'
+      # mise-action cannot unpack mise on Windows runners (no `unzip`), so Windows installs the
+      # same Go version from go.mod and runs the command of the `test` task in mise.toml.
+      - uses: actions/setup-go@v7
+        if: runner.os == 'Windows'
+        with:
+          go-version-file: go.mod
+      - name: mise run test (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race -count=1 -coverprofile=coverage.out ./...
       - name: Fuzz parsers
         if: matrix.os == 'ubuntu-latest'
         run: mise run test:fuzz
