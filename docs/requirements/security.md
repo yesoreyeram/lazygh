@@ -8,7 +8,10 @@ comments) in the user's terminal. Security requirements take priority over featu
 - Token leakage through logs, errors, crash output or files.
 - Terminal escape injection: a PR title or diff line that moves the cursor, rewrites the screen,
   sets the window title, or writes hyperlinks or clipboard sequences (OSC 8/52).
-- Host confusion: sending the token to a host taken from an API payload.
+- Host confusion: sending the token to a host taken from an API payload, or to a storage host
+  that a redirect points at (go-gh authenticates every subdomain of the configured host).
+- Deceptive text: Unicode bidirectional controls and invisible characters that make a diff read
+  differently from the code it changes (Trojan Source, CVE-2021-42574).
 - Supply chain: compromised dependencies or actions.
 
 ## Functional requirements
@@ -23,7 +26,8 @@ comments) in the user's terminal. Security requirements take priority over featu
 | SEC-FR-06  | Repository names typed by the user or read from payloads are validated (`owner/name`, GitHub name characters, no `.`/`..`) before they reach an API path. | P0 | Done |
 | SEC-FR-07  | Request logging is never written under the TUI: go-gh's `GH_DEBUG` logging (headers and bodies) is ignored. | P0 | Done |
 | SEC-FR-08  | Configured hosts (`--host`, `GH_HOST`, gh's default) are validated: http(s) scheme, DNS name or IPv4 and optional port only; userinfo, query, fragment and backslash are rejected, and an invalid value is an error, never a fall-through. | P0 | Done |
-| SEC-FR-09  | Job log downloads follow GitHub's redirect to log storage only over https (at most two hops), never send the token to the storage host, and keep at most the last 4 MiB in memory. | P1 | Done |
+| SEC-FR-09  | Job log downloads follow GitHub's redirect to log storage only over https (at most two hops) with new requests that carry no credentials, so no storage host, a subdomain of the configured host included, sees the token; at most the last 4 MiB is kept in memory. | P1 | Done |
+| SEC-FR-10  | Unicode bidirectional controls and invisible format characters in remote text (U+061C, U+200B, U+200E/F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+FEFF) are shown as a visible `<U+202E>` marker; line and paragraph separators become spaces. | P1 | Done |
 
 ## Non-functional requirements
 

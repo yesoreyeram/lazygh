@@ -1,7 +1,9 @@
 package theme
 
 import (
+	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -13,7 +15,9 @@ const (
 // Sanitize makes untrusted remote text safe to print in a terminal. It removes ANSI escape
 // sequences (CSI, OSC including hyperlinks and clipboard writes, DCS/APC/PM/SOS strings, and
 // two-byte escapes), C0 and C1 control characters and DEL, replaces invalid UTF-8, and turns
-// tabs into spaces. Newlines are replaced by spaces; use SanitizeLines for multi-line text.
+// tabs into spaces. Bidirectional controls and invisible format characters become a visible
+// marker such as <U+202E>, so a diff can't hide or reorder code (Trojan Source, SEC-FR-10).
+// Newlines are replaced by spaces; use SanitizeLines for multi-line text.
 func Sanitize(s string) string {
 	return sanitize(s)
 }
@@ -68,12 +72,35 @@ func sanitize(s string, opts ...sanitizeOpt) string {
 			}
 		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
 			// C0, DEL and C1 controls (C1 includes the 8-bit CSI 0x9b and OSC 0x9d).
+		case isHiddenFormat(r):
+			fmt.Fprintf(&b, "<%U>", r)
+		case r == '\u2028' || r == '\u2029':
+			// Line and paragraph separators break lines in some terminals.
+			b.WriteByte(' ')
 		default:
 			b.WriteRune(r)
 		}
 	}
 	return b.String()
 }
+
+// hiddenFormat holds the bidirectional controls and invisible characters that can make text
+// read differently from what it is: the Arabic letter mark (U+061C), zero width space (U+200B),
+// the directional marks (U+200E, U+200F), embeddings, pop and overrides (U+202A–U+202E, the
+// CVE-2021-42574 set), word joiner and invisible operators (U+2060–U+2064), isolates
+// (U+2066–U+2069) and the byte order mark (U+FEFF). Zero width (non-)joiners are kept: emoji
+// and several scripts need them.
+var hiddenFormat = &unicode.RangeTable{R16: []unicode.Range16{
+	{Lo: 0x061c, Hi: 0x061c, Stride: 1},
+	{Lo: 0x200b, Hi: 0x200b, Stride: 1},
+	{Lo: 0x200e, Hi: 0x200f, Stride: 1},
+	{Lo: 0x202a, Hi: 0x202e, Stride: 1},
+	{Lo: 0x2060, Hi: 0x2064, Stride: 1},
+	{Lo: 0x2066, Hi: 0x2069, Stride: 1},
+	{Lo: 0xfeff, Hi: 0xfeff, Stride: 1},
+}}
+
+func isHiddenFormat(r rune) bool { return unicode.Is(hiddenFormat, r) }
 
 // skipEscape returns the index just past the escape sequence starting at s[i] == ESC.
 func skipEscape(s string, i int) int {

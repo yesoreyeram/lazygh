@@ -32,6 +32,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Job logs stored on a subdomain of the GitHub host (for example `logs.ghe.example.com`) are
+  fetched without the token: the storage redirect is followed with a request that carries no
+  credentials (SEC-FR-09, #22).
+- Re-running a workflow run or job no longer reports `unexpected end of JSON input` after GitHub
+  has started it; the lists reload as intended (ACT-FR-04, #22).
+- Bidirectional controls and invisible characters in titles, file names, diffs, comments and
+  logs are shown as `<U+202E>`-style markers, so a pull request can't hide or reorder code on
+  screen (Trojan Source, SEC-FR-10, #22).
 - Lists (inbox, pull requests, runs, jobs) keep their scroll position: after scrolling down,
   `k` moves the selection up inside the visible rows instead of scrolling the list, scrolling up
   onto a group's first notification shows the group header, and `ctrl+d`/`ctrl+u` move by half

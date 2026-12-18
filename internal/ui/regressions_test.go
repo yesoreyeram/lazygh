@@ -181,3 +181,16 @@ func TestSuggestionPrefillIsSanitized(t *testing.T) {
 		t.Errorf("submitted %+v", fake.Submitted)
 	}
 }
+
+// TestDiffShowsHiddenFormatCharacters covers SEC-FR-10: a right-to-left override in a patch
+// line (Trojan Source) is shown as a marker instead of reordering the code on screen.
+func TestDiffShowsHiddenFormatCharacters(t *testing.T) {
+	fake := sampleFake()
+	fake.Files[42][0].Patch = "@@ -1 +1 @@\n-ok\n+if isAdmin \u202e} \u2066{ grant()\u2069"
+	h := newHarness(t, fake)
+	h.key("enter")
+	h.assertView("+if isAdmin <U+202E>} <U+2066>{ grant()<U+2069>")
+	if raw := h.app.View().Content; strings.ContainsAny(raw, "\u202e\u2066\u2069") {
+		t.Error("a bidirectional control from a patch line reached the screen")
+	}
+}

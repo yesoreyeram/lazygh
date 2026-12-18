@@ -104,7 +104,9 @@ func TestRerunWorkflowRun(t *testing.T) {
 		{RerunAllJobs, "/repos/o/r/actions/runs/9000000001/rerun"},
 	} {
 		t.Run(tc.scope.String(), func(t *testing.T) {
-			c, fake := newTestClient(t, map[string]string{"POST " + tc.wantPath: "{}"})
+			// GitHub answers a re-run with 201 Created and no body.
+			c, fake := newTestClient(t, map[string]string{"POST " + tc.wantPath: ""})
+			fake.statuses = map[string]int{"POST " + tc.wantPath: http.StatusCreated}
 			if err := c.RerunWorkflowRun(context.Background(), Repo{"o", "r"}, 9000000001, tc.scope); err != nil {
 				t.Fatal(err)
 			}
@@ -120,7 +122,8 @@ func TestRerunWorkflowRun(t *testing.T) {
 }
 
 func TestRerunJob(t *testing.T) {
-	c, fake := newTestClient(t, map[string]string{"POST /repos/o/r/actions/jobs/502/rerun": "{}"})
+	c, fake := newTestClient(t, map[string]string{"POST /repos/o/r/actions/jobs/502/rerun": ""})
+	fake.statuses = map[string]int{"POST /repos/o/r/actions/jobs/502/rerun": http.StatusCreated}
 	if err := c.RerunJob(context.Background(), Repo{"o", "r"}, 502); err != nil {
 		t.Fatal(err)
 	}

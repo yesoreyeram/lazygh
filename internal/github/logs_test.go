@@ -27,22 +27,35 @@ func (h hostTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return redirectTransport{target}.RoundTrip(req)
 }
 
-// storage is a fake log storage host that records the Authorization header it receives.
+// storage is a fake log storage host that records the Authorization header it receives and
+// answers with body, or with a redirect to redirect when that is set.
 type storage struct {
-	mu    sync.Mutex
-	auths []string
-	body  string
+	mu       sync.Mutex
+	auths    []string
+	body     string
+	redirect string
 }
 
 func (s *storage) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.auths = append(s.auths, r.Header.Get("Authorization"))
 	s.mu.Unlock()
+	if s.redirect != "" {
+		http.Redirect(w, r, s.redirect, http.StatusFound)
+		return
+	}
 	_, _ = io.WriteString(w, s.body)
 }
 
+func (s *storage) requests() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.auths...)
+}
+
 // newLogClient wires api.github.com to a server that redirects job 77's log to location, and
-// results.example to the storage server.
+// both results.example and logs.github.com (a subdomain of the configured host, to which go-gh
+// would add the token) to the storage server.
 func newLogClient(t *testing.T, location string, store *storage) (*REST, *[]recordedRequest) {
 	t.Helper()
 	var mu sync.Mutex
@@ -64,7 +77,7 @@ func newLogClient(t *testing.T, location string, store *storage) (*REST, *[]reco
 	filesURL, _ := url.Parse(files.URL)
 	c, err := NewREST(Options{
 		Host: "github.com", Token: auth.NewToken("test-token"), Timeout: 5 * time.Second,
-		Transport: hostTransport{"api.github.com": apiURL, "results.example": filesURL},
+		Transport: hostTransport{"api.github.com": apiURL, "results.example": filesURL, "logs.github.com": filesURL},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -73,21 +86,29 @@ func newLogClient(t *testing.T, location string, store *storage) (*REST, *[]reco
 }
 
 func TestJobLogFollowsRedirectWithoutToken(t *testing.T) {
-	store := &storage{body: "2026-12-18T10:00:00.0000000Z ##[group]Run tests\nok\n"}
-	c, seen := newLogClient(t, "https://results.example/logs/77.txt?sig=abc", store)
+	tests := []struct{ name, location string }{
+		{"other host", "https://results.example/logs/77.txt?sig=abc"},
+		{"subdomain of the configured host", "https://logs.github.com/logs/77.txt?sig=abc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &storage{body: "2026-12-18T10:00:00.0000000Z ##[group]Run tests\nok\n"}
+			c, seen := newLogClient(t, tt.location, store)
 
-	got, err := c.JobLog(context.Background(), Repo{"o", "r"}, 77)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Text != store.body || got.Truncated {
-		t.Errorf("log = %+v", got)
-	}
-	if len(*seen) != 1 || (*seen)[0].Method != http.MethodGet || (*seen)[0].Auth != "token test-token" {
-		t.Errorf("API requests = %+v", *seen)
-	}
-	if len(store.auths) != 1 || store.auths[0] != "" {
-		t.Errorf("storage saw Authorization %q; the token must stay on the API host", store.auths)
+			got, err := c.JobLog(context.Background(), Repo{"o", "r"}, 77)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Text != store.body || got.Truncated {
+				t.Errorf("log = %+v", got)
+			}
+			if len(*seen) != 1 || (*seen)[0].Method != http.MethodGet || (*seen)[0].Auth != "token test-token" {
+				t.Errorf("API requests = %+v", *seen)
+			}
+			if auths := store.requests(); len(auths) != 1 || auths[0] != "" {
+				t.Errorf("storage saw Authorization %q; the token must stay on the API request", auths)
+			}
+		})
 	}
 }
 
@@ -98,8 +119,20 @@ func TestJobLogRefusesInsecureRedirect(t *testing.T) {
 	if !errors.Is(err, errInsecureRedirect) {
 		t.Fatalf("err = %v, want an insecure redirect error", err)
 	}
-	if len(store.auths) != 0 {
+	if len(store.requests()) != 0 {
 		t.Error("an http redirect was followed")
+	}
+}
+
+func TestJobLogLimitsRedirectChain(t *testing.T) {
+	store := &storage{redirect: "https://results.example/again"}
+	c, _ := newLogClient(t, "https://results.example/logs/77.txt", store)
+	_, err := c.JobLog(context.Background(), Repo{"o", "r"}, 77)
+	if err == nil || !strings.Contains(err.Error(), "redirects") {
+		t.Fatalf("err = %v, want a redirect limit error", err)
+	}
+	if n := len(store.requests()); n != maxLogRedirects {
+		t.Errorf("storage requests = %d, want %d", n, maxLogRedirects)
 	}
 }
 
@@ -107,17 +140,6 @@ func TestJobLogNotFound(t *testing.T) {
 	c, _ := newLogClient(t, "https://results.example/x", &storage{})
 	if _, err := c.JobLog(context.Background(), Repo{"o", "r"}, 78); err == nil || !strings.Contains(err.Error(), "job 78") {
 		t.Fatalf("err = %v", err)
-	}
-}
-
-func TestCheckLogRedirectLimitsChain(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "https://results.example/x", http.NoBody)
-	via := make([]*http.Request, maxLogRedirects+1)
-	if err := checkLogRedirect(req, via); err == nil {
-		t.Error("expected a long redirect chain to be refused")
-	}
-	if err := checkLogRedirect(req, via[:1]); err != nil {
-		t.Errorf("one https redirect refused: %v", err)
 	}
 }
 

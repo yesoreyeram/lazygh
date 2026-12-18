@@ -35,7 +35,13 @@ internal/auth         token resolution and the redacting Token type
   request headers, the token included, underneath the TUI.
 - **Sanitise at the edge of rendering.** Every remote string passes through `theme.Sanitize`
   before it is styled.
-- **Job logs: one redirect, no token.** `GET …/actions/jobs/{id}/logs` answers with a redirect to
-  short-lived log storage. A second go-gh client follows it only over https and for at most two
-  hops; go-gh attaches the token only to the configured host, so the storage host never sees it.
-  The body is read with a bounded tail buffer (4 MiB): failures are at the end of a log.
+- **Job logs: redirects without credentials.** `GET …/actions/jobs/{id}/logs` answers with a
+  redirect to short-lived log storage. go-gh adds the token to every request for the configured
+  host *and its subdomains*, so the log client's transport (`storageRedirects`) follows the
+  redirect itself with a new request that carries no header of the API request, only over https
+  and for at most two hops. The body is read with a bounded tail buffer (4 MiB): failures are at
+  the end of a log.
+- **Bodiless answers aren't decoded.** Requests without a response target (re-runs answer
+  `201` with no body, mark-read `205`) only drain the body; go-gh would fail to decode it.
+- **Hidden characters are made visible.** `theme.Sanitize` also replaces bidirectional controls
+  and invisible format characters with `<U+XXXX>` markers, so a diff can't reorder or hide code.

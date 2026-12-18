@@ -26,6 +26,11 @@ func TestSanitize(t *testing.T) {
 		{"trailing esc", "abc\x1b", "abc"},
 		{"unterminated csi", "abc\x1b[12;", "abc"},
 		{"unicode kept", "✓ héllo 世界", "✓ héllo 世界"},
+		{"bidi override shown", "access\u202e\u2066// admin\u2069\u2066", "access<U+202E><U+2066>// admin<U+2069><U+2066>"},
+		{"zero width space shown", "is\u200bAdmin", "is<U+200B>Admin"},
+		{"bom and marks shown", "\ufeffa\u200fb\u061c", "<U+FEFF>a<U+200F>b<U+061C>"},
+		{"line separator flattened", "a\u2028b\u2029c", "a b c"},
+		{"emoji joiner kept", "👩\u200d💻", "👩\u200d💻"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -37,13 +42,19 @@ func TestSanitize(t *testing.T) {
 	if got := SanitizeLines("a\nb\x1b[1m"); got != "a\nb" {
 		t.Errorf("SanitizeLines = %q", got)
 	}
+	if got := SanitizeLines("a\u202eb\nc"); got != "a<U+202E>b\nc" {
+		t.Errorf("SanitizeLines = %q, want bidi controls shown", got)
+	}
+	if got := SanitizeCode("\tif x\u202e {"); got != "\tif x<U+202E> {" {
+		t.Errorf("SanitizeCode = %q, want bidi controls shown", got)
+	}
 	if got := SanitizeCode("\tall:\x1b]0;t\x07 x\ny"); got != "\tall: x y" {
 		t.Errorf("SanitizeCode = %q, want tabs kept and controls removed", got)
 	}
 }
 
 func FuzzSanitize(f *testing.F) {
-	for _, s := range []string{"\x1b[31mx", "\x1b]8;;u\x07y", "\u009b", "a\tb\n", "\xff\xfe"} {
+	for _, s := range []string{"\x1b[31mx", "\x1b]8;;u\x07y", "\u009b", "a\tb\n", "\xff\xfe", "\u202e\u2066x\u200b"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, in string) {
@@ -65,6 +76,9 @@ func checkNoControls(t *testing.T, in, out, allowed string) {
 		}
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 			t.Fatalf("control rune %U survived in %q", r, out)
+		}
+		if isHiddenFormat(r) || r == '\u2028' || r == '\u2029' {
+			t.Fatalf("hidden format rune %U survived in %q", r, out)
 		}
 	}
 }

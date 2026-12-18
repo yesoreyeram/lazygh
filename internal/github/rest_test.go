@@ -21,10 +21,12 @@ type recordedRequest struct {
 	Method, Path, Query, Auth, Body string
 }
 
-// fakeGitHub serves canned responses by "METHOD path" and records requests.
+// fakeGitHub serves canned responses by "METHOD path" and records requests. A response is
+// sent with 200, or 204 when it is empty, unless statuses names another code for its key.
 type fakeGitHub struct {
 	t         *testing.T
 	responses map[string]string
+	statuses  map[string]int
 	headers   http.Header
 
 	mu       sync.Mutex
@@ -39,12 +41,19 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for k, v := range f.headers {
 		w.Header()[k] = v
 	}
-	resp, ok := f.responses[r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery]
+	key := r.Method + " " + r.URL.Path + "?" + r.URL.RawQuery
+	resp, ok := f.responses[key]
 	if !ok {
-		resp, ok = f.responses[r.Method+" "+r.URL.Path]
+		key = r.Method + " " + r.URL.Path
+		resp, ok = f.responses[key]
 	}
 	if !ok {
 		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+		return
+	}
+	if status, ok := f.statuses[key]; ok {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, resp)
 		return
 	}
 	if resp == "" {

@@ -40,7 +40,7 @@ type Options struct {
 // the redirect to job log storage is followed without it (SEC-FR-09).
 type REST struct {
 	api     *api.RESTClient
-	logs    *api.RESTClient // follows log redirects over https only (SEC-FR-09)
+	logs    *api.RESTClient // follows log redirects without credentials (SEC-FR-09)
 	headers *headerRecorder
 }
 
@@ -69,7 +69,7 @@ func NewREST(opts Options) (*REST, error) {
 	if err != nil {
 		return nil, fmt.Errorf("github client: %w", err)
 	}
-	clientOpts.CheckRedirect = checkLogRedirect
+	clientOpts.Transport = storageRedirects{api: recorder, storage: base}
 	logs, err := api.NewRESTClient(clientOpts)
 	if err != nil {
 		return nil, fmt.Errorf("github log client: %w", err)
@@ -80,10 +80,21 @@ func NewREST(opts Options) (*REST, error) {
 func (c *REST) Scopes() []string     { return c.headers.grantedScopes() }
 func (c *REST) RateLimit() RateLimit { return c.headers.rateLimit() }
 
-// do sends one request on the configured host. Refusals caused by a missing OAuth scope come
-// back as *ScopeError so the UI can degrade the feature with an actionable message.
+// do sends one request on the configured host and decodes the JSON answer into resp. A nil
+// resp ignores the body: endpoints such as the re-runs answer 201 with no body at all, which
+// go-gh would fail to decode. Refusals caused by a missing OAuth scope come back as
+// *ScopeError so the UI can degrade the feature with an actionable message.
 func (c *REST) do(ctx context.Context, method, path string, body io.Reader, resp any) error {
-	return classifyScopeError(c.api.DoWithContext(ctx, method, path, body, resp))
+	if resp != nil {
+		return classifyScopeError(c.api.DoWithContext(ctx, method, path, body, resp))
+	}
+	r, err := c.api.RequestWithContext(ctx, method, path, body)
+	if err != nil {
+		return classifyScopeError(err)
+	}
+	defer func() { _ = r.Body.Close() }()
+	drain(r.Body)
+	return nil
 }
 
 // Viewer returns the signed-in user.
