@@ -41,32 +41,52 @@ var markers = []struct {
 	{"##[section]", Group},
 }
 
-// Parse splits a raw log into lines. "##[endgroup]" lines carry nothing to show and are
-// dropped; carriage-return progress output keeps only its final state.
-func Parse(raw string) []Line {
+// MaxLines bounds how many lines of a log are kept. A log of short or blank lines would
+// otherwise turn MaxJobLogBytes of text into millions of Lines; failures are reported at the
+// end, so the last MaxLines are kept.
+const MaxLines = 50_000
+
+// Parse splits a raw log into lines, keeping at most the last MaxLines raw lines; dropped
+// reports that earlier lines were left out. "##[endgroup]" lines carry nothing to show and
+// are dropped; carriage-return progress output keeps only its final state.
+func Parse(raw string) (lines []Line, dropped bool) {
 	raw = strings.TrimPrefix(raw, "\ufeff")
 	raw = strings.TrimSuffix(raw, "\n")
 	if raw == "" {
-		return nil
+		return nil, false
 	}
-	parts := strings.Split(raw, "\n")
-	lines := make([]Line, 0, len(parts))
-	for _, part := range parts {
-		line, keep := parseLine(part)
-		if keep {
+	raw, dropped = lastLines(raw, MaxLines)
+	lines = make([]Line, 0, min(strings.Count(raw, "\n")+1, MaxLines))
+	for part := range strings.SplitSeq(raw, "\n") {
+		if line, keep := parseLine(part); keep {
 			lines = append(lines, line)
 		}
 	}
-	return lines
+	return lines, dropped
 }
 
+// lastLines returns the last n lines of s and whether earlier ones were cut. It scans from
+// the end so a long log isn't split in full.
+func lastLines(s string, n int) (string, bool) {
+	end := len(s)
+	for range n {
+		i := strings.LastIndexByte(s[:end], '\n')
+		if i < 0 {
+			return s, false
+		}
+		end = i
+	}
+	return s[end+1:], true
+}
+
+// parseLine reads one raw line. The timestamp comes first, before carriage-return progress
+// output is reduced to its final state, so progress lines keep their time.
 func parseLine(s string) (Line, bool) {
-	s = strings.TrimSuffix(s, "\r")
+	var line Line
+	line.Time, s = splitTimestamp(strings.TrimSuffix(s, "\r"))
 	if i := strings.LastIndexByte(s, '\r'); i >= 0 {
 		s = s[i+1:]
 	}
-	var line Line
-	line.Time, s = splitTimestamp(s)
 	if strings.HasPrefix(s, "##[endgroup]") {
 		return Line{}, false
 	}

@@ -95,6 +95,39 @@ func TestWorkflowJobsWrapsErrors(t *testing.T) {
 	}
 }
 
+func TestWorkflowJob(t *testing.T) {
+	job := `{"id":501,"run_id":9000000001,"name":"test","status":"in_progress","conclusion":null,
+		"started_at":"2026-12-18T10:00:00Z","completed_at":null,
+		"steps":[{"number":1,"name":"Set up job","status":"in_progress","conclusion":null,
+		 "started_at":"2026-12-18T10:00:00Z","completed_at":null}]}`
+	c, fake := newTestClient(t, map[string]string{"GET /repos/o/r/actions/jobs/501": job})
+	got, err := c.WorkflowJob(context.Background(), Repo{"o", "r"}, 501)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req := fake.last(); req.Method != http.MethodGet || req.Path != "/repos/o/r/actions/jobs/501" || req.Query != "" || req.Body != "" {
+		t.Errorf("request = %s %s?%s body %q", req.Method, req.Path, req.Query, req.Body)
+	}
+	if got.ID != 501 || got.Status != RunInProgress || got.Conclusion != "" || !got.CompletedAt.IsZero() ||
+		len(got.Steps) != 1 || got.Steps[0].Status != RunInProgress {
+		t.Errorf("job = %+v", got)
+	}
+}
+
+func TestWorkflowJobErrors(t *testing.T) {
+	c, _ := newTestClient(t, map[string]string{}) // every request is a 404
+	_, err := c.WorkflowJob(context.Background(), Repo{"o", "r"}, 7)
+	if err == nil || !strings.Contains(err.Error(), "get job 7 in o/r") {
+		t.Errorf("err = %v", err)
+	}
+	if !IsNotFound(err) {
+		t.Errorf("IsNotFound(%v) = false", err)
+	}
+	if IsNotFound(fmt.Errorf("other")) {
+		t.Error("IsNotFound(plain error) = true")
+	}
+}
+
 func TestRerunWorkflowRun(t *testing.T) {
 	for _, tc := range []struct {
 		scope    RerunScope

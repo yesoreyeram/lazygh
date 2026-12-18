@@ -105,6 +105,17 @@ func (c *REST) WorkflowJobs(ctx context.Context, repo Repo, runID int64) ([]Work
 	return out, nil
 }
 
+// WorkflowJob gets one job with its steps, to follow its state while its log is open
+// (ACT-FR-07).
+func (c *REST) WorkflowJob(ctx context.Context, repo Repo, jobID int64) (WorkflowJob, error) {
+	var resp workflowJobJSON
+	path := fmt.Sprintf("%s/actions/jobs/%d", repoPath(repo), jobID)
+	if err := c.do(ctx, http.MethodGet, path, nil, &resp); err != nil {
+		return WorkflowJob{}, fmt.Errorf("get job %d in %s: %w", jobID, repo, err)
+	}
+	return resp.toJob(), nil
+}
+
 func (j workflowJobJSON) toJob() WorkflowJob {
 	steps := make([]JobStep, 0, len(j.Steps))
 	for _, s := range j.Steps {

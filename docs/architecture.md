@@ -41,6 +41,11 @@ internal/auth         token resolution and the redacting Token type
   redirect itself with a new request that carries no header of the API request, only over https
   and for at most two hops. The body is read with a bounded tail buffer (4 MiB): failures are at
   the end of a log.
+- **Following a running log polls, bounded.** While a job runs, the log screen fetches the job
+  and then its log every 10 s through a `tea.Tick` tagged with the visit and a poll generation,
+  so stale ticks and replies are dropped and only one chain runs; the app drops ticks once the
+  log screen is left. A 404 for a running job means GitHub hasn't published the log yet. Logs
+  are parsed inside the load command and capped at `joblog.MaxLines`.
 - **Bodiless answers aren't decoded.** Requests without a response target (re-runs answer
   `201` with no body, mark-read `205`) only drain the body; go-gh would fail to decode it.
 - **Hidden characters are made visible.** `theme.Sanitize` also replaces bidirectional controls

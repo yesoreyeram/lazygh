@@ -40,6 +40,13 @@ func (e *ScopeError) FixCommand() string { return "gh auth refresh -s " + e.Need
 
 func (e *ScopeError) Unwrap() error { return e.Err }
 
+// IsNotFound reports whether err is GitHub's 404, for example for a job log that GitHub
+// hasn't published yet.
+func IsNotFound(err error) bool {
+	var httpErr *api.HTTPError
+	return errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound
+}
+
 // classifyScopeError turns a 403 or 404 into a *ScopeError when the token was granted none of
 // the scopes GitHub accepts for the request. Fine-grained tokens report no granted scopes, so
 // their errors are returned unchanged.

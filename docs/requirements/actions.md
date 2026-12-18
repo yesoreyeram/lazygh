@@ -10,7 +10,7 @@
 | ACT-FR-04  | Re-run failed jobs or the whole run.                                                 | P1       | Done   |
 | ACT-FR-05  | Runs of a PR's head commit refresh while any run is queued or in progress.           | P1       | Todo   |
 | ACT-FR-06  | Filter runs by workflow, branch and status (`/` and `:runs` arguments).              | P2       | Todo   |
-| ACT-FR-07  | Follow a running job's log: refresh while the job runs and stay at the end.          | P1       | Todo   |
+| ACT-FR-07  | Follow a running job's log: refresh while the job runs and stay at the end.          | P1       | Done   |
 | ACT-FR-08  | Collapse and expand `##[group]` sections of a log.                                   | P2       | Todo   |
 
 ## Non-functional requirements
@@ -18,3 +18,5 @@
 | ID          | Requirement                                                                                                  | Priority | Status |
 | ----------- | ------------------------------------------------------------------------------------------------------------ | -------- | ------ |
 | ACT-NFR-01  | Actions that start CI (re-runs) ask for confirmation first and are only offered when GitHub accepts them (completed runs and jobs). | P1 | Done |
+| ACT-NFR-02  | Job logs are parsed off the UI goroutine and keep at most the last 50,000 lines, so a huge or blank-line log can't stall input or exhaust memory. | P1 | Done |
+| ACT-NFR-03  | Following a running log costs at most two requests every 10 s, only while the log screen is open; polling stops when the job completes or the screen is left. | P1 | Done |

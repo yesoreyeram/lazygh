@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/yesoreyeram/lazygh/internal/github"
+	"github.com/yesoreyeram/lazygh/internal/joblog"
 )
 
 // testLog is job 502's log: "Set up job" from 11:50:00, "Run tests" (step 2) from 11:50:05.
@@ -161,11 +162,11 @@ func TestLogLoadStates(t *testing.T) {
 		h.assertView("The log is empty")
 		f.Logs[502] = github.JobLog{Text: testLog, Truncated: true}
 		h.key("R")
-		h.assertView("earlier output omitted: showing the last 4 MiB")
+		h.assertView("earlier output omitted: showing at most the last 4 MiB or 50000 lines")
 	})
 	t.Run("stale reply is ignored", func(t *testing.T) {
 		h := openStepLog(t, logsFake())
-		h.send(jobLogLoadedMsg{jobID: 999, log: github.JobLog{Text: "other"}})
+		h.send(jobLogLoadedMsg{visit: h.logModel().visit - 1, lines: []joblog.Line{{Text: "other"}}})
 		h.assertView("2 errors")
 	})
 }

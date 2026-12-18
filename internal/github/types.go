@@ -246,6 +246,7 @@ type Client interface {
 	SubmitReview(ctx context.Context, repo Repo, number int, review ReviewSubmission) error
 	WorkflowRuns(ctx context.Context, repo Repo, filter RunFilter) ([]WorkflowRun, error)
 	WorkflowJobs(ctx context.Context, repo Repo, runID int64) ([]WorkflowJob, error)
+	WorkflowJob(ctx context.Context, repo Repo, jobID int64) (WorkflowJob, error)
 	JobLog(ctx context.Context, repo Repo, jobID int64) (JobLog, error)
 	RerunWorkflowRun(ctx context.Context, repo Repo, runID int64, scope RerunScope) error
 	RerunJob(ctx context.Context, repo Repo, jobID int64) error

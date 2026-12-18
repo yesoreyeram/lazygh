@@ -1,6 +1,7 @@
 package joblog
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -15,7 +16,10 @@ const sample = "\ufeff2026-12-18T10:00:00.1234567Z ##[group]Run go test ./...\r\
 	"no timestamp here\n"
 
 func TestParse(t *testing.T) {
-	got := Parse(sample)
+	got, dropped := Parse(sample)
+	if dropped {
+		t.Error("dropped = true for a short log")
+	}
 	want := []struct {
 		kind Kind
 		text string
@@ -39,6 +43,9 @@ func TestParse(t *testing.T) {
 	if want := time.Date(2026, 12, 18, 10, 0, 0, 123456700, time.UTC); !got[0].Time.Equal(want) {
 		t.Errorf("time = %v, want %v", got[0].Time, want)
 	}
+	if want := time.Date(2026, 12, 18, 10, 0, 3, 0, time.UTC); !got[3].Time.Equal(want) {
+		t.Errorf("progress line time = %v, want %v", got[3].Time, want)
+	}
 	if !got[6].Time.IsZero() {
 		t.Errorf("untimed line has time %v", got[6].Time)
 	}
@@ -58,18 +65,18 @@ func TestParseEdgeCases(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := Parse(tt.raw); len(got) != tt.want {
+			if got, _ := Parse(tt.raw); len(got) != tt.want {
 				t.Errorf("Parse(%q) = %d lines, want %d", tt.raw, len(got), tt.want)
 			}
 		})
 	}
-	if got := Parse("2026-xx text"); got[0].Text != "2026-xx text" {
+	if got, _ := Parse("2026-xx text"); got[0].Text != "2026-xx text" {
 		t.Errorf("text = %q, want the line unchanged", got[0].Text)
 	}
 }
 
 func TestErrorsAndFirstAt(t *testing.T) {
-	lines := Parse(sample)
+	lines, _ := Parse(sample)
 	if got := Errors(lines); len(got) != 1 || got[0] != 5 {
 		t.Errorf("Errors = %v, want [5]", got)
 	}
@@ -90,11 +97,42 @@ func TestErrorsAndFirstAt(t *testing.T) {
 	}
 }
 
+func TestParseKeepsTheLastMaxLines(t *testing.T) {
+	tests := []struct {
+		name        string
+		raw         string
+		wantLines   int
+		wantDropped bool
+		wantLast    string
+	}{
+		{"exactly MaxLines", strings.Repeat("x\n", MaxLines-1) + "end", MaxLines, false, "end"},
+		{"blank lines past the cap", strings.Repeat("\n", 3*MaxLines) + "end", MaxLines, true, "end"},
+		{"one over", "first\n" + strings.Repeat("x\n", MaxLines-1) + "end", MaxLines, true, "end"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lines, dropped := Parse(tt.raw)
+			if len(lines) != tt.wantLines || dropped != tt.wantDropped {
+				t.Fatalf("got %d lines, dropped=%v; want %d, %v", len(lines), dropped, tt.wantLines, tt.wantDropped)
+			}
+			if last := lines[len(lines)-1].Text; last != tt.wantLast {
+				t.Errorf("last line = %q, want %q", last, tt.wantLast)
+			}
+			if lines[0].Text == "first" {
+				t.Error("kept the first line of an over-long log")
+			}
+		})
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	f.Add(sample)
 	f.Add("##[endgroup]\n\r\r\n2026-12-18T10:00:00Z ##[error]")
 	f.Fuzz(func(t *testing.T, raw string) {
-		lines := Parse(raw)
+		lines, _ := Parse(raw)
+		if len(lines) > MaxLines {
+			t.Fatalf("kept %d lines, more than MaxLines", len(lines))
+		}
 		for _, i := range Errors(lines) {
 			if lines[i].Kind != Error {
 				t.Fatalf("Errors returned non-error line %d", i)

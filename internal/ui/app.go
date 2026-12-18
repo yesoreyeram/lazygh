@@ -137,6 +137,13 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		a.log, cmd = a.log.Update(msg)
 		return a, cmd
+	case logPollMsg:
+		if a.screen != screenLog {
+			return a, nil // the log was left: stop following it
+		}
+		var cmd tea.Cmd
+		a.log, cmd = a.log.Update(msg)
+		return a, cmd
 	case openReviewMsg:
 		a.review = newReview(a.deps, msg.repo, msg.number).resize(a.width, a.bodyHeight())
 		a.hasReview, a.back, a.screen = true, a.screen, screenReview

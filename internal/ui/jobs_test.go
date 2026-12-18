@@ -151,6 +151,9 @@ func TestJobsLoadErrorsAndEmptyRun(t *testing.T) {
 			f.MethodErrs = nil
 			h.key("R")
 			h.assertView("Run tests")
+			if got := h.app.(App).jobs.cursor.pos; got != 4 {
+				t.Errorf("cursor after retry = %d, want 4 (the failed step)", got)
+			}
 		})
 	}
 	t.Run("no jobs", func(t *testing.T) {

@@ -113,6 +113,19 @@ func (f *Fake) WorkflowJobs(_ context.Context, repo Repo, runID int64) ([]Workfl
 	return f.Jobs[runID], f.record(fmt.Sprintf("WorkflowJobs %s/%d", repo, runID))
 }
 
+// WorkflowJob returns the job with jobID from Jobs, or the zero job when there is none.
+func (f *Fake) WorkflowJob(_ context.Context, repo Repo, jobID int64) (WorkflowJob, error) {
+	var found WorkflowJob
+	for _, jobs := range f.Jobs {
+		for _, j := range jobs {
+			if j.ID == jobID {
+				found = j
+			}
+		}
+	}
+	return found, f.record(fmt.Sprintf("WorkflowJob %s/%d", repo, jobID))
+}
+
 func (f *Fake) JobLog(_ context.Context, repo Repo, jobID int64) (JobLog, error) {
 	return f.Logs[jobID], f.record(fmt.Sprintf("JobLog %s/%d", repo, jobID))
 }

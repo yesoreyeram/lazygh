@@ -84,14 +84,16 @@ func (m jobsModel) update(msg tea.Msg) (jobsModel, tea.Cmd) {
 	return m, nil
 }
 
-// applyLoaded stores the jobs. The first load puts the cursor on the first failure; a refresh
-// keeps it on the same row when that row still exists.
+// applyLoaded stores the jobs. The first successful load puts the cursor on the first
+// failure, also when it follows a failed one; a refresh keeps it on the same row when that row
+// still exists.
 func (m jobsModel) applyLoaded(msg jobsLoadedMsg) jobsModel {
-	firstLoad := !m.loaded
-	m.loading, m.loaded, m.err = false, true, msg.err
+	m.loading, m.err = false, msg.err
 	if msg.err != nil {
 		return m
 	}
+	firstLoad := !m.loaded
+	m.loaded = true
 	m.jobs, m.rows = msg.jobs, flattenJobs(msg.jobs)
 	if firstLoad {
 		if i, ok := m.nextFailure(-1, 1); ok {

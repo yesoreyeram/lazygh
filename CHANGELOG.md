@@ -27,11 +27,21 @@ All notable changes to this project are documented here. The format follows
 - `r` on a completed workflow run re-runs its failed jobs or all of its jobs; on the jobs screen
   it can also re-run just the selected job. A `CONFIRM` prompt asks first, `esc` cancels, a run
   that is still in progress is refused with a note, and the lists reload afterwards (ACT-FR-04).
+- A running job's log follows the job: it refreshes every 10 s and stays at its end, the title
+  says `● live, following` or `paused: G follows` once you scroll away, a log GitHub hasn't
+  published yet shows a waiting note, and polling stops when the job completes (with a
+  `job completed: …` note) or the log is left (ACT-FR-07).
 - Repo standards: mise tasks, golangci-lint, CI, CodeQL, Dependabot, agent instructions,
   requirement docs.
 
 ### Fixed
 
+- A step's log opens at that step's first error, not a later step's.
+- Progress lines that redraw with carriage returns keep their timestamp, so steps are found in
+  the log again.
+- Job logs are parsed outside the UI loop and capped at 50,000 lines, so a huge log no longer
+  freezes input or exhausts memory (ACT-NFR-02).
+- After a failed first load of a run's jobs, `R` puts the cursor on the failed step again.
 - Job logs stored on a subdomain of the GitHub host (for example `logs.ghe.example.com`) are
   fetched without the token: the storage redirect is followed with a request that carries no
   credentials (SEC-FR-09, #22).

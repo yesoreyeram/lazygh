@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/yesoreyeram/lazygh/internal/github"
+	"github.com/yesoreyeram/lazygh/internal/joblog"
 	"github.com/yesoreyeram/lazygh/internal/ui/theme"
 )
 
@@ -153,10 +154,22 @@ type jobsLoadedMsg struct {
 	err   error
 }
 
+// jobLogLoadedMsg carries a job's log, parsed off the UI goroutine, and the job's latest
+// state when it was fetched for a running job.
 type jobLogLoadedMsg struct {
-	jobID int64
-	log   github.JobLog
-	err   error
+	visit     int64
+	job       *github.WorkflowJob // nil when the job wasn't fetched
+	lines     []joblog.Line
+	errs      []int
+	truncated bool
+	pending   bool // the job runs and its log isn't published yet
+	err       error
+}
+
+// logPollMsg asks the open log to fetch a running job's log again.
+type logPollMsg struct {
+	visit int64
+	gen   int
 }
 
 // openLogMsg asks the app to open a job's log, at one step when step > 0.
