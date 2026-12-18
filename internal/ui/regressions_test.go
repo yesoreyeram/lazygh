@@ -147,3 +147,37 @@ func TestNotificationURL(t *testing.T) {
 		})
 	}
 }
+
+func TestActionsRefreshFailureKeepsList(t *testing.T) {
+	fake := jobsFake()
+	h := newHarness(t, fake)
+	h.command("runs o/r")
+	fake.Err = errors.New("offline")
+	h.key("R")
+	h.assertView("refresh workflow runs: offline", "CI #42")
+
+	fake.Err = nil
+	h.key("enter")
+	fake.Err = errors.New("offline")
+	h.key("R")
+	h.assertView("refresh jobs: offline", "Run tests")
+}
+
+func TestSuggestionPrefillIsSanitized(t *testing.T) {
+	fake := sampleFake()
+	fake.Files[42][0].Patch = "@@ -1 +1 @@\n-a\n+b \x1b]0;pwned\x07c"
+	h := newHarness(t, fake)
+	h.key("enter")
+	h.key("j") // the added line
+	h.key("s")
+	if raw := h.app.View().Content; strings.Contains(raw, "\x1b]0;") || strings.Contains(raw, "pwned") {
+		t.Error("terminal escape from a patch line reached the suggestion editor")
+	}
+	h.key("ctrl+s")
+	h.key("S")
+	h.typeText("see suggestion") // Comment, preselected with drafts, needs a summary
+	h.key("ctrl+s")
+	if len(fake.Submitted) != 1 || fake.Submitted[0].Comments[0].Body != "```suggestion\nb c\n```" {
+		t.Errorf("submitted %+v", fake.Submitted)
+	}
+}

@@ -52,7 +52,12 @@ func (m jobsModel) Update(msg tea.Msg) (jobsModel, tea.Cmd) {
 		if msg.runID != m.run.ID {
 			return m, nil // a reply for a run that was replaced meanwhile
 		}
-		return m.applyLoaded(msg), nil
+		hadJobs := len(m.jobs) > 0
+		m = m.applyLoaded(msg)
+		if msg.err != nil {
+			return m, refreshFailed("jobs", msg.err, hadJobs)
+		}
+		return m, nil
 	case tea.KeyPressMsg:
 		return m.handleKey(msg.String())
 	}

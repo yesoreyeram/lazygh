@@ -70,11 +70,13 @@ func (m runsModel) Update(msg tea.Msg) (runsModel, tea.Cmd) {
 		if !m.target.sameAs(msg.target) {
 			return m, nil // a reply for a screen that was replaced meanwhile
 		}
+		hadItems := len(m.items) > 0
 		m.loading, m.loaded, m.err = false, true, msg.err
-		if msg.err == nil {
-			m.target, m.items = msg.target, msg.items
-			m.cursor.clamp(len(m.items))
+		if msg.err != nil {
+			return m, refreshFailed("workflow runs", msg.err, hadItems)
 		}
+		m.target, m.items = msg.target, msg.items
+		m.cursor.clamp(len(m.items))
 		return m, nil
 	case tea.KeyPressMsg:
 		return m.handleKey(msg.String())

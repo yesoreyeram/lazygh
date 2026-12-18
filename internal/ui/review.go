@@ -273,7 +273,9 @@ func (m reviewModel) startEdit(suggestion bool) (reviewModel, tea.Cmd) {
 			return m, infoStatus("suggestions replace new lines; use c to comment on a removed line")
 		}
 		if !exists {
-			body = review.SuggestionBody(m.rows()[m.cursor.pos].Text)
+			// The textarea renders its value as is, so remote patch text is sanitized before it
+			// becomes the editable prefill (SEC-FR-01).
+			body = review.SuggestionBody(theme.Sanitize(m.rows()[m.cursor.pos].Text))
 		}
 	}
 	m.mode, m.editAnchor = modeEdit, a
