@@ -10,6 +10,7 @@
 | INBOX-FR-04  | `o` opens the thread in the browser.                                                            | P0       | Done   |
 | INBOX-FR-05  | `m` mutes (unsubscribes from) a thread.                                                         | P1       | Todo   |
 | INBOX-FR-06  | Toggle read notifications and filter by repository or reason.                                   | P1       | Todo   |
+| INBOX-FR-07  | `o` opens the page matching the subject type (pull, issue, discussion, releases, actions, commits), built from trusted parts. | P0 | Done |
 
 ## Non-functional requirements
 

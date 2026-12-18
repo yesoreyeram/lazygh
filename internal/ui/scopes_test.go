@@ -45,7 +45,7 @@ func TestMissingScopeDegradesEachFeature(t *testing.T) {
 			method: "PullRequest",
 			err:    scopeErr("repo"),
 			keys:   []string{"enter"},
-			want:   []string{"Can't show the pull request: the token lacks the repo scope.", "Then press esc to go back."},
+			want:   []string{"Can't show the pull request: the token lacks the repo scope.", "Then press R to retry or esc to go back."},
 		},
 		{
 			name:   "other errors keep their message",

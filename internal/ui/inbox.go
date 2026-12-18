@@ -67,10 +67,12 @@ func (m inboxModel) Update(msg tea.Msg) (inboxModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case inboxLoadedMsg:
 		m.loading, m.err = false, msg.err
-		if msg.err == nil {
-			m.items = sortByGroup(msg.items)
-			m.cursor.clamp(len(m.items))
+		if msg.err != nil {
+			// With items on screen the panel keeps them, so the failure goes to the footer.
+			return m, refreshFailed("notifications", msg.err, len(m.items) > 0)
 		}
+		m.items = sortByGroup(msg.items)
+		m.cursor.clamp(len(m.items))
 		return m, nil
 	case threadActionMsg:
 		return m.applyThreadAction(msg)
@@ -122,11 +124,7 @@ func (m inboxModel) handleKey(key string) (inboxModel, tea.Cmd) {
 	case "r":
 		return m, m.threadAction(n.ID, false)
 	case "o":
-		kind := "issues"
-		if n.IsPullRequest() {
-			kind = "pull"
-		}
-		return m, m.deps.openURLCmd(m.deps.webURL(n.Repo, kind, n.Number))
+		return m, m.deps.openURLCmd(m.deps.notificationURL(n))
 	}
 	return m, nil
 }

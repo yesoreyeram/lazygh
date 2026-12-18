@@ -60,10 +60,11 @@ func (m prsModel) Update(msg tea.Msg) (prsModel, tea.Cmd) {
 	case prsLoadedMsg:
 		l := m.lists[msg.query]
 		l.loading, l.loaded, l.err = false, true, msg.err
-		if msg.err == nil {
-			l.items = msg.items
-			l.cursor.clamp(len(l.items))
+		if msg.err != nil {
+			return m, refreshFailed("pull requests", msg.err, len(l.items) > 0)
 		}
+		l.items = msg.items
+		l.cursor.clamp(len(l.items))
 		return m, nil
 	case tea.KeyPressMsg:
 		return m.handleKey(msg.String())

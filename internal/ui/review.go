@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -89,13 +91,41 @@ func (m reviewModel) load() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := deps.ctx()
 		defer cancel()
-		detail, err := deps.Client.PullRequest(ctx, repo, number)
-		if err != nil {
-			return prLoadedMsg{repo: repo, number: number, err: err}
-		}
-		files, err := deps.Client.PullRequestFiles(ctx, repo, number)
+		detail, files, err := loadPullRequest(ctx, deps.Client, repo, number)
 		return prLoadedMsg{repo: repo, number: number, detail: detail, files: files, err: err}
 	}
+}
+
+// maxLoadAttempts bounds how often a review load restarts because the head moved underneath it.
+const maxLoadAttempts = 3
+
+// errHeadMoving means new commits kept arriving while the pull request loaded.
+var errHeadMoving = errors.New("new commits kept arriving while loading")
+
+// loadPullRequest fetches a pull request and its files as one consistent snapshot. Details and
+// files are separate calls, so a push between them would pin the review to a head whose diff the
+// reviewer never saw; the head is checked again after the files and the load restarts if it
+// moved (REV-NFR-02).
+func loadPullRequest(ctx context.Context, client github.Client, repo github.Repo, number int) (github.PullRequestDetail, []github.ChangedFile, error) {
+	detail, err := client.PullRequest(ctx, repo, number)
+	if err != nil {
+		return github.PullRequestDetail{}, nil, err
+	}
+	for range maxLoadAttempts {
+		files, err := client.PullRequestFiles(ctx, repo, number)
+		if err != nil {
+			return github.PullRequestDetail{}, nil, err
+		}
+		after, err := client.PullRequest(ctx, repo, number)
+		if err != nil {
+			return github.PullRequestDetail{}, nil, err
+		}
+		if after.HeadSHA == detail.HeadSHA {
+			return after, files, nil
+		}
+		detail = after
+	}
+	return github.PullRequestDetail{}, nil, errHeadMoving
 }
 
 func (m reviewModel) submit(sub github.ReviewSubmission) tea.Cmd {
@@ -171,8 +201,12 @@ func (m reviewModel) updateBrowse(key string) (reviewModel, tea.Cmd) {
 		m.confirmDiscard = false
 	}
 	if m.loading || m.err != nil {
-		if key == "esc" || key == "q" {
+		switch {
+		case key == "esc" || key == "q":
 			return m, func() tea.Msg { return closeReviewMsg{} }
+		case key == "R" && !m.loading:
+			m.loading, m.err = true, nil
+			return m, m.load()
 		}
 		return m, nil
 	}
@@ -340,9 +374,11 @@ func (m reviewModel) Hints() []theme.Hint {
 		return []theme.Hint{{Key: "ctrl+s", Desc: "save draft"}, {Key: "esc", Desc: "cancel"}}
 	case modeSubmit:
 		return []theme.Hint{{Key: "tab", Desc: "verdict"}, {Key: "ctrl+s", Desc: "send review"}, {Key: "esc", Desc: "back"}}
-	default:
-		return []theme.Hint{{Key: "c", Desc: "comment"}, {Key: "s", Desc: "suggest"}, {Key: "x", Desc: "delete draft"}, {Key: "]/[", Desc: "file"}, {Key: "S", Desc: "submit"}, {Key: "o", Desc: "browser"}, {Key: "esc", Desc: "back"}}
 	}
+	if m.err != nil {
+		return []theme.Hint{{Key: "R", Desc: "retry"}, {Key: "esc", Desc: "back"}}
+	}
+	return []theme.Hint{{Key: "c", Desc: "comment"}, {Key: "s", Desc: "suggest"}, {Key: "x", Desc: "delete draft"}, {Key: "]/[", Desc: "file"}, {Key: "S", Desc: "submit"}, {Key: "o", Desc: "browser"}, {Key: "esc", Desc: "back"}}
 }
 
 // ---------- view ----------
@@ -352,7 +388,7 @@ func (m reviewModel) View(width, height int) string {
 		return theme.Panel(m.Title(), emptyState("Loading pull request…"), width, height, true)
 	}
 	if m.err != nil {
-		return theme.Panel(m.Title(), loadErrorState("the pull request", m.err, "press esc to go back"), width, height, true)
+		return theme.Panel(m.Title(), loadErrorState("the pull request", m.err, "press R to retry or esc to go back"), width, height, true)
 	}
 	bottom := ""
 	bottomHeight := 0

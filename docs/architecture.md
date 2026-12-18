@@ -21,6 +21,8 @@ internal/auth         token resolution and the redacting Token type
   `POST /repos/{o}/{r}/pulls/{n}/reviews` with `commit_id`, `event`, `body` and `comments[]`
   (`path`, `line`, `side`). Nothing reaches GitHub before submit, so a network drop can't leave a
   half-sent review.
+  The head SHA is fetched again after the files; if a push moved it, the load restarts (up to
+  three times), so `commit_id` is always the commit whose diff was shown.
 - **Commentable lines come from the parser.** `diff.Parse` marks hunk headers and
   "no newline" markers as non-commentable, maps added lines to `RIGHT`/new line numbers, removed
   lines to `LEFT`/old line numbers and context lines to `RIGHT`.
@@ -28,5 +30,7 @@ internal/auth         token resolution and the redacting Token type
   `X-Accepted-OAuth-Scopes` the token lacks into a `github.ScopeError`; the inbox, PR lists and
   review show the scope and the `gh auth refresh -s …` command instead of a raw API error, a
   refused submit keeps the draft, and the PR list notes "public repos only" without `repo`.
+- **No request logging.** go-gh's `GH_DEBUG` logging is disabled (`LogIgnoreEnv`): it would print
+  request headers, the token included, underneath the TUI.
 - **Sanitise at the edge of rendering.** Every remote string passes through `theme.Sanitize`
   before it is styled.

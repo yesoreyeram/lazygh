@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -339,4 +340,53 @@ func TestWorkflowRunsWrapsErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "list workflow runs of o/r") {
 		t.Errorf("err = %v", err)
 	}
+}
+
+func TestSubjectNumber(t *testing.T) {
+	tests := []struct {
+		typ, url string
+		want     int
+	}{
+		{"PullRequest", "https://api.github.com/repos/o/r/pulls/42", 42},
+		{"Issue", "https://api.github.com/repos/o/r/issues/7", 7},
+		{"Discussion", "https://api.github.com/repos/o/r/discussions/9", 9},
+		{"Discussion", "", 0},
+		{"Release", "https://api.github.com/repos/o/r/releases/123456", 0}, // an ID, not a number
+		{"Commit", "https://api.github.com/repos/o/r/commits/1234567", 0},
+		{"CheckSuite", "", 0},
+	}
+	for _, tt := range tests {
+		if got := subjectNumber(tt.typ, tt.url); got != tt.want {
+			t.Errorf("subjectNumber(%q, %q) = %d, want %d", tt.typ, tt.url, got, tt.want)
+		}
+	}
+}
+
+// go-gh writes request logs, headers included, to stderr when GH_DEBUG is set. Under the TUI
+// that would print the Authorization header, so the client must ignore it (SEC-FR-07).
+func TestGHDebugDoesNotLogRequests(t *testing.T) {
+	t.Setenv("GH_DEBUG", "api")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	os.Stderr = w
+	t.Cleanup(func() { os.Stderr = stderr })
+
+	c, _ := newTestClient(t, map[string]string{"GET /user": `{"login":"octocat"}`})
+	_, callErr := c.Viewer(context.Background())
+	os.Stderr = stderr
+	_ = w.Close()
+	logged, _ := io.ReadAll(r)
+	if callErr != nil {
+		t.Fatal(callErr)
+	}
+	if len(logged) > 0 {
+		t.Errorf("client wrote %d bytes to stderr with GH_DEBUG set: %q", len(logged), redactForTest(string(logged)))
+	}
+}
+
+func redactForTest(s string) string {
+	return strings.ReplaceAll(s, "test-token", "<token>")
 }

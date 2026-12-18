@@ -8,6 +8,7 @@
 | REL-FR-02  | API errors show in the footer; the app never crashes on a failed request.                   | P0       | Done   |
 | REL-FR-03  | Header shows remaining API quota from `X-RateLimit-Remaining`.                              | P0       | Done   |
 | REL-FR-04  | Back off and pause polling when the rate limit is low or a secondary limit is hit.          | P1       | Todo   |
+| REL-FR-05  | A failed refresh keeps the loaded list and reports the error in the footer; a failed review load offers `R` to retry. | P0 | Done |
 
 ## Non-functional requirements
 

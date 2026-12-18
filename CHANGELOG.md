@@ -25,5 +25,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `GH_DEBUG` no longer makes the API client print request logs, headers included, under the TUI
+  (SEC-FR-07).
+- `o` on discussion, release, CI and commit notifications opens the right page instead of a
+  non-existent issue (INBOX-FR-07).
+- A failed `R` refresh keeps the list on screen and says what failed in the footer; a review that
+  failed to load can be retried with `R` (REL-FR-05).
+- A push while a pull request loads no longer pins the review to a commit whose diff wasn't shown
+  (REV-NFR-05).
 - The missing-scope warning no longer asks for `notifications` when the token has `repo`, which
   the notifications API also accepts.

@@ -10,11 +10,14 @@ import (
 // Fake is an in-memory Client for tests. Set the fields to control responses; Calls and
 // Submitted record what the code under test did.
 type Fake struct {
-	ViewerResult  Viewer
-	Inbox         []Notification
-	ReviewQueue   []PullRequest
-	Authored      []PullRequest
-	Details       map[int]PullRequestDetail
+	ViewerResult Viewer
+	Inbox        []Notification
+	ReviewQueue  []PullRequest
+	Authored     []PullRequest
+	Details      map[int]PullRequestDetail
+	// DetailUpdates are returned by successive PullRequest calls before Details, to simulate
+	// pushes while a pull request loads.
+	DetailUpdates map[int][]PullRequestDetail
 	Files         map[int][]ChangedFile
 	Runs          []WorkflowRun           // WorkflowRuns returns those of the requested repo and head
 	Jobs          map[int64][]WorkflowJob // WorkflowJobs returns those of the requested run
@@ -67,7 +70,14 @@ func (f *Fake) PullRequests(_ context.Context, q PRQuery) ([]PullRequest, error)
 }
 
 func (f *Fake) PullRequest(_ context.Context, _ Repo, n int) (PullRequestDetail, error) {
-	return f.Details[n], f.record("PullRequest")
+	err := f.record("PullRequest")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if updates := f.DetailUpdates[n]; len(updates) > 0 {
+		f.DetailUpdates[n] = updates[1:]
+		return updates[0], err
+	}
+	return f.Details[n], err
 }
 
 func (f *Fake) PullRequestFiles(_ context.Context, _ Repo, n int) ([]ChangedFile, error) {

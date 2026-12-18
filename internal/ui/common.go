@@ -51,6 +51,31 @@ func (d Deps) webURL(repo github.Repo, kind string, number int) string {
 	return fmt.Sprintf("%s/%s/%d", base, kind, number)
 }
 
+// notificationURL is the browser page of a notification's subject, built from the subject type
+// and number rather than from the payload's URLs (SEC-FR-03). Subjects without a page of their
+// own open the matching repository section.
+func (d Deps) notificationURL(n github.Notification) string {
+	switch n.Type {
+	case "PullRequest":
+		return d.webURL(n.Repo, "pull", n.Number)
+	case "Issue":
+		return d.webURL(n.Repo, "issues", n.Number)
+	case "Discussion":
+		if n.Number <= 0 {
+			return d.webURL(n.Repo, "", 0) + "/discussions"
+		}
+		return d.webURL(n.Repo, "discussions", n.Number)
+	case "Release":
+		return d.webURL(n.Repo, "", 0) + "/releases"
+	case "CheckSuite", "WorkflowRun":
+		return d.webURL(n.Repo, "", 0) + "/actions"
+	case "Commit":
+		return d.webURL(n.Repo, "", 0) + "/commits"
+	default:
+		return d.webURL(n.Repo, "", 0)
+	}
+}
+
 // runURL is the browser URL of a workflow run on the configured host.
 func (d Deps) runURL(repo github.Repo, runID int64) string {
 	return fmt.Sprintf("%s/actions/runs/%d", d.webURL(repo, "", 0), runID)
@@ -175,6 +200,17 @@ func loadErrorState(what string, err error, next string) string {
 		"Grant it with: "+theme.Sanitize(scopeErr.FixCommand()),
 		"Then "+next+".",
 	)
+}
+
+// refreshFailed reports a failed list load in the footer when the list still shows earlier
+// items; an empty list explains the error in its own panel instead (REL-FR-02).
+func refreshFailed(what string, err error, haveItems bool) tea.Cmd {
+	if !haveItems {
+		return nil
+	}
+	return func() tea.Msg {
+		return statusMsg{text: "refresh " + what + ": " + errorText(err) + " · showing earlier results", isErr: true}
+	}
 }
 
 func infoStatus(text string) tea.Cmd {

@@ -1,0 +1,149 @@
+package ui
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/yesoreyeram/lazygh/internal/github"
+)
+
+func detailAt(sha string) github.PullRequestDetail {
+	return github.PullRequestDetail{
+		PullRequest: github.PullRequest{Repo: github.Repo{Owner: "o", Name: "r"}, Number: 42},
+		HeadSHA:     sha,
+	}
+}
+
+func TestLoadPullRequestRechecksHead(t *testing.T) {
+	repo := github.Repo{Owner: "o", Name: "r"}
+	tests := []struct {
+		name      string
+		updates   []github.PullRequestDetail
+		wantSHA   string
+		wantErr   error
+		wantCalls int // PullRequest calls
+	}{
+		{name: "stable head", wantSHA: "new", wantCalls: 2},
+		{name: "push between details and files", updates: []github.PullRequestDetail{detailAt("old")}, wantSHA: "new", wantCalls: 3},
+		{
+			name:    "head keeps moving",
+			updates: []github.PullRequestDetail{detailAt("a"), detailAt("b"), detailAt("c"), detailAt("d")},
+			wantErr: errHeadMoving, wantCalls: 4,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &github.Fake{
+				Details:       map[int]github.PullRequestDetail{42: detailAt("new")},
+				DetailUpdates: map[int][]github.PullRequestDetail{42: tt.updates},
+				Files:         map[int][]github.ChangedFile{42: {{Filename: "a.go"}}},
+			}
+			detail, files, err := loadPullRequest(context.Background(), fake, repo, 42)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == nil && (detail.HeadSHA != tt.wantSHA || len(files) != 1) {
+				t.Errorf("detail = %+v, files = %v", detail, files)
+			}
+			calls := 0
+			for _, c := range fake.Calls {
+				if c == "PullRequest" {
+					calls++
+				}
+			}
+			if calls != tt.wantCalls {
+				t.Errorf("PullRequest called %d times, want %d (%v)", calls, tt.wantCalls, fake.Calls)
+			}
+		})
+	}
+}
+
+func TestLoadPullRequestPropagatesErrors(t *testing.T) {
+	for _, method := range []string{"PullRequest", "PullRequestFiles"} {
+		t.Run(method, func(t *testing.T) {
+			boom := errors.New("boom")
+			fake := &github.Fake{MethodErrs: map[string]error{method: boom}}
+			if _, _, err := loadPullRequest(context.Background(), fake, github.Repo{Owner: "o", Name: "r"}, 1); !errors.Is(err, boom) {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
+}
+
+func TestReviewPinsToRecheckedHead(t *testing.T) {
+	fake := sampleFake()
+	stale := fake.Details[42]
+	stale.HeadSHA = "0ld0000"
+	fake.DetailUpdates = map[int][]github.PullRequestDetail{42: {stale}}
+	h := newHarness(t, fake)
+	h.key("enter")
+	h.key("S")
+	h.key("ctrl+s") // Approve needs no summary
+	if len(fake.Submitted) != 1 || fake.Submitted[0].CommitID != "abc1234def" {
+		t.Fatalf("submitted %+v, want commit abc1234def", fake.Submitted)
+	}
+}
+
+func TestReviewRetriesAfterMovingHead(t *testing.T) {
+	fake := sampleFake()
+	moving := make([]github.PullRequestDetail, 0, maxLoadAttempts+1)
+	for _, sha := range []string{"a1", "b2", "c3", "d4"} {
+		d := fake.Details[42]
+		d.HeadSHA = sha
+		moving = append(moving, d)
+	}
+	fake.DetailUpdates = map[int][]github.PullRequestDetail{42: moving}
+	h := newHarness(t, fake)
+	h.key("enter")
+	h.assertView("new commits kept arriving", "R retry")
+	h.key("R")
+	h.assertView("main.go · +2 −1 · file 1/2")
+}
+
+func TestRefreshFailureKeepsList(t *testing.T) {
+	fake := sampleFake()
+	h := newHarness(t, fake)
+	fake.Err = errors.New("offline")
+	h.key("R")
+	h.assertView("refresh notifications: offline · showing earlier results", "Mentioned here")
+
+	fake.Err = nil
+	h.key(":")
+	h.typeText("prs")
+	h.key("enter")
+	fake.Err = errors.New("offline")
+	h.key("R")
+	h.assertView("refresh pull requests: offline", "alice")
+}
+
+func TestNotificationURL(t *testing.T) {
+	deps := Deps{Host: "github.com"}
+	repo := github.Repo{Owner: "o", Name: "r"}
+	tests := []struct {
+		typ    string
+		number int
+		want   string
+	}{
+		{"PullRequest", 4, "https://github.com/o/r/pull/4"},
+		{"Issue", 7, "https://github.com/o/r/issues/7"},
+		{"Discussion", 9, "https://github.com/o/r/discussions/9"},
+		{"Discussion", 0, "https://github.com/o/r/discussions"},
+		{"Release", 0, "https://github.com/o/r/releases"},
+		{"CheckSuite", 0, "https://github.com/o/r/actions"},
+		{"Commit", 0, "https://github.com/o/r/commits"},
+		{"RepositoryVulnerabilityAlert", 0, "https://github.com/o/r"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.typ, func(t *testing.T) {
+			got := deps.notificationURL(github.Notification{Repo: repo, Type: tt.typ, Number: tt.number})
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+			if strings.Contains(got, "/issues/") && tt.typ != "Issue" {
+				t.Errorf("%s opened an issue URL", tt.typ)
+			}
+		})
+	}
+}

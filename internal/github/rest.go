@@ -59,6 +59,9 @@ func NewREST(opts Options) (*REST, error) {
 		AuthToken: opts.Token.Value(),
 		Timeout:   opts.Timeout,
 		Transport: recorder,
+		// go-gh otherwise honours GH_DEBUG and writes request logs, headers included, to
+		// stderr underneath the TUI. lazygh never logs requests (SEC-FR-07).
+		LogIgnoreEnv: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("github client: %w", err)
@@ -120,7 +123,7 @@ func (c *REST) Notifications(ctx context.Context) ([]Notification, error) {
 			Reason:    n.Reason,
 			Type:      n.Subject.Type,
 			Title:     n.Subject.Title,
-			Number:    trailingNumber(n.Subject.URL),
+			Number:    subjectNumber(n.Subject.Type, n.Subject.URL),
 			Unread:    n.Unread,
 			UpdatedAt: n.UpdatedAt,
 		})
@@ -258,6 +261,18 @@ func (c *REST) SubmitReview(ctx context.Context, repo Repo, number int, review R
 
 func pullPath(repo Repo, number int) string {
 	return fmt.Sprintf("%s/pulls/%d", repoPath(repo), number)
+}
+
+// numberedSubjects are the notification subject types whose API URL ends in a number that is
+// also the number shown on the web. Other subjects end in an ID (Release) or a SHA (Commit).
+var numberedSubjects = map[string]bool{"Issue": true, "PullRequest": true, "Discussion": true}
+
+// subjectNumber is the issue, pull request or discussion number of a notification subject, or 0.
+func subjectNumber(subjectType, apiURL string) int {
+	if !numberedSubjects[subjectType] {
+		return 0
+	}
+	return trailingNumber(apiURL)
 }
 
 // trailingNumber returns the number at the end of an API URL such as
