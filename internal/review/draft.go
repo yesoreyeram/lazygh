@@ -99,11 +99,23 @@ func (d *Draft) Submission(event github.ReviewEvent, summary string) (github.Rev
 }
 
 // SuggestionBody returns a comment body proposing replacement for the commented line, in the
-// fenced form GitHub renders as a one-click suggested change.
+// fenced form GitHub renders as a one-click suggested change. The fence is one backtick longer
+// than the longest backtick run in replacement, so code containing fences can't close it early.
 func SuggestionBody(replacement string) string {
-	fence := "```"
-	for strings.Contains(replacement, fence) {
-		fence += "`"
-	}
+	fence := strings.Repeat("`", max(3, longestRun(replacement, '`')+1))
 	return fence + "suggestion\n" + replacement + "\n" + fence
+}
+
+// longestRun is the length of the longest run of c in s, found in one pass.
+func longestRun(s string, c byte) int {
+	longest, run := 0, 0
+	for i := range len(s) {
+		if s[i] != c {
+			run = 0
+			continue
+		}
+		run++
+		longest = max(longest, run)
+	}
+	return longest
 }

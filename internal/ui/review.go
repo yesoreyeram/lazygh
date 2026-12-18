@@ -168,7 +168,37 @@ func (m reviewModel) Update(msg tea.Msg) (reviewModel, tea.Cmd) {
 			return m.updateBrowse(msg.String())
 		}
 	}
-	return m, nil
+	return m.updateTextField(msg)
+}
+
+// updateTextField hands everything else (paste, cursor blink, clipboard replies) to the text area
+// being edited, so pasted text isn't lost and the cursor blinks.
+func (m reviewModel) updateTextField(msg tea.Msg) (reviewModel, tea.Cmd) {
+	var cmd tea.Cmd
+	switch m.mode {
+	case modeEdit:
+		if paste, ok := msg.(tea.PasteMsg); ok {
+			msg = pasteForEditor(paste)
+		}
+		m.editor, cmd = m.editor.Update(msg)
+	case modeSubmit:
+		if !m.submitting {
+			m.summary, cmd = m.summary.Update(msg)
+		}
+	}
+	return m, cmd
+}
+
+// resize fits the stored text areas to a screen of the given size, so editing (cursor movement,
+// wrapping, scrolling) works on the same layout the view shows.
+func (m reviewModel) resize(width, height int) reviewModel {
+	ew, eh := editorSize(width, editPanelHeight(height))
+	m.editor.SetWidth(ew)
+	m.editor.SetHeight(eh)
+	sw, sh := summarySize(width, submitPanelHeight(height))
+	m.summary.SetWidth(sw)
+	m.summary.SetHeight(sh)
+	return m
 }
 
 func (m reviewModel) handleSubmitted(msg reviewSubmittedMsg) (reviewModel, tea.Cmd) {
@@ -274,12 +304,12 @@ func (m reviewModel) startEdit(suggestion bool) (reviewModel, tea.Cmd) {
 		}
 		if !exists {
 			// The textarea renders its value as is, so remote patch text is sanitized before it
-			// becomes the editable prefill (SEC-FR-01).
-			body = review.SuggestionBody(theme.Sanitize(m.rows()[m.cursor.pos].Text))
+			// becomes the editable prefill (SEC-FR-01). Tabs are kept: they are part of the code.
+			body = review.SuggestionBody(theme.SanitizeCode(m.rows()[m.cursor.pos].Text))
 		}
 	}
 	m.mode, m.editAnchor = modeEdit, a
-	m.editor.SetValue(body)
+	m.editor.SetValue(toEditor(body))
 	return m, m.editor.Focus()
 }
 
@@ -289,8 +319,11 @@ func (m reviewModel) updateEditor(msg tea.KeyPressMsg) (reviewModel, tea.Cmd) {
 		m.mode = modeBrowse
 		m.editor.Blur()
 		return m, infoStatus("comment discarded")
+	case "tab":
+		m.editor.InsertString(tabMarker)
+		return m, nil
 	case "ctrl+s":
-		m.draft.Put(m.editAnchor, m.editor.Value())
+		m.draft.Put(m.editAnchor, fromEditor(m.editor.Value()))
 		m.mode = modeBrowse
 		m.editor.Blur()
 		return m, infoStatus(fmt.Sprintf("%d pending comment(s) · S to submit", m.draft.Len()))
@@ -373,7 +406,7 @@ func (m reviewModel) Mode() string {
 func (m reviewModel) Hints() []theme.Hint {
 	switch m.mode {
 	case modeEdit:
-		return []theme.Hint{{Key: "ctrl+s", Desc: "save draft"}, {Key: "esc", Desc: "cancel"}}
+		return []theme.Hint{{Key: "ctrl+s", Desc: "save draft"}, {Key: "tab", Desc: "insert tab " + tabMarker}, {Key: "esc", Desc: "cancel"}}
 	case modeSubmit:
 		return []theme.Hint{{Key: "tab", Desc: "verdict"}, {Key: "ctrl+s", Desc: "send review"}, {Key: "esc", Desc: "back"}}
 	}
@@ -396,10 +429,10 @@ func (m reviewModel) View(width, height int) string {
 	bottomHeight := 0
 	switch m.mode {
 	case modeEdit:
-		bottomHeight = min(9, height/2)
+		bottomHeight = editPanelHeight(height)
 		bottom = m.editorView(width, bottomHeight)
 	case modeSubmit:
-		bottomHeight = min(14, height-6)
+		bottomHeight = submitPanelHeight(height)
 		bottom = m.submitView(width, bottomHeight)
 	}
 	top := m.browseView(width, height-bottomHeight)
@@ -434,7 +467,10 @@ func (m reviewModel) filesView(width, height int) string {
 	for _, c := range m.draft.Comments() {
 		drafts[c.Path]++
 	}
-	for i, f := range m.files {
+	visible := max(height-2-len(lines), 1)
+	start := max(0, m.fileIdx-visible+1)
+	for i := start; i < min(start+visible, len(m.files)); i++ {
+		f := m.files[i]
 		marker := "  "
 		if n := drafts[f.Filename]; n > 0 {
 			marker = theme.Key.Render("✎ ")
@@ -528,10 +564,7 @@ func (m reviewModel) editorView(width, height int) string {
 		side = "old"
 	}
 	title := fmt.Sprintf("Comment · %s:%d (%s)", theme.Sanitize(m.editAnchor.Path), m.editAnchor.Line, side)
-	ed := m.editor
-	ed.SetWidth(width - 4)
-	ed.SetHeight(height - 3)
-	return theme.Panel(title, ed.View()+"\n"+" "+theme.Hints(m.Hints(), width-4), width, height, true)
+	return theme.Panel(title, m.editor.View()+"\n"+" "+theme.Hints(m.Hints(), width-4), width, height, true)
 }
 
 func (m reviewModel) submitView(width, height int) string {
@@ -543,11 +576,7 @@ func (m reviewModel) submitView(width, height int) string {
 		}
 		lines = append(lines, " "+style.Render(mark+" "+v.label)+"  "+theme.Muted.Render(v.help))
 	}
-	lines = append(lines, "", " "+theme.Muted.Render("Summary"))
-	sum := m.summary
-	sum.SetWidth(width - 4)
-	sum.SetHeight(max(height-len(lines)-5, 2))
-	lines = append(lines, sum.View())
+	lines = append(lines, "", " "+theme.Muted.Render("Summary"), m.summary.View())
 	switch {
 	case m.submitting:
 		lines = append(lines, " "+theme.Info.Render("Sending review…"))

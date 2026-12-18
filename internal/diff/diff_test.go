@@ -1,6 +1,7 @@
 package diff
 
 import (
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -101,5 +102,22 @@ func TestCRLF(t *testing.T) {
 	rows, _ := Parse("@@ -1 +1 @@\r\n-a\r\n+b\r\n", 0)
 	if len(rows) != 3 || rows[1].Text != "a" || rows[2].Text != "b" {
 		t.Errorf("rows = %+v", rows)
+	}
+}
+
+// Parse must stop reading at the row cap: splitting the whole patch first allocated a slice
+// header per line (16 MB here) even when only maxRows rows are kept.
+func TestParseStopsReadingAtCap(t *testing.T) {
+	patch := "@@ -1,1 +1,1 @@\n" + strings.Repeat("+x\n", 1_000_000)
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	rows, truncated := Parse(patch, 10)
+	runtime.ReadMemStats(&after)
+	if len(rows) != 10 || !truncated {
+		t.Fatalf("got %d rows, truncated %v; want 10, true", len(rows), truncated)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<10 {
+		t.Errorf("Parse allocated %d bytes for 10 rows of a 1,000,000-line patch", allocated)
 	}
 }

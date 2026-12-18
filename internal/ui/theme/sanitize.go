@@ -15,15 +15,34 @@ const (
 // two-byte escapes), C0 and C1 control characters and DEL, replaces invalid UTF-8, and turns
 // tabs into spaces. Newlines are replaced by spaces; use SanitizeLines for multi-line text.
 func Sanitize(s string) string {
-	return sanitize(s, false)
+	return sanitize(s)
 }
 
 // SanitizeLines is Sanitize but keeps newlines.
 func SanitizeLines(s string) string {
-	return sanitize(s, true)
+	return sanitize(s, keepNewlines)
 }
 
-func sanitize(s string, keepNewlines bool) string {
+// SanitizeCode is Sanitize but keeps tabs, for source text that is edited and sent back rather
+// than only displayed: a suggestion for a Makefile line must keep its tab indentation. The caller
+// must not print the result as is; tabs are safe but move the cursor to the next tab stop.
+func SanitizeCode(s string) string {
+	return sanitize(s, keepTabs)
+}
+
+// sanitizeOpt selects the whitespace controls sanitize keeps.
+type sanitizeOpt int
+
+const (
+	keepNewlines sanitizeOpt = 1 << iota
+	keepTabs
+)
+
+func sanitize(s string, opts ...sanitizeOpt) string {
+	var o sanitizeOpt
+	for _, opt := range opts {
+		o |= opt
+	}
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	var b strings.Builder
 	b.Grow(len(s))
@@ -36,9 +55,13 @@ func sanitize(s string, keepNewlines bool) string {
 		i += size
 		switch {
 		case r == '\t':
-			b.WriteString("    ")
+			if o&keepTabs != 0 {
+				b.WriteByte('\t')
+			} else {
+				b.WriteString("    ")
+			}
 		case r == '\n':
-			if keepNewlines {
+			if o&keepNewlines != 0 {
 				b.WriteByte('\n')
 			} else {
 				b.WriteByte(' ')

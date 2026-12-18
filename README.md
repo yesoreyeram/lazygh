@@ -32,7 +32,7 @@ notifications, so use `gh auth login` or a classic token. For GitHub Enterprise 
 | ----------------- | --------------------- | -------------------------------------------------------------------- |
 | Notifications     | `:inbox` (start)      | `enter` review · `d` done · `r` read · `o` browser · `R` refresh     |
 | Pull requests     | `:prs`                | `tab` review-requested / authored · `enter` review · `o` browser     |
-| Diff review       | `enter` on a PR       | `j/k` line · `]`/`[` file · `c` comment · `s` suggest · `x` delete draft · `S` submit · `ctrl+s` saves a comment |
+| Diff review       | `enter` on a PR       | `j/k` line · `]`/`[` file · `c` comment · `s` suggest · `x` delete draft · `S` submit · `ctrl+s` saves a comment · `tab` in a comment inserts a tab (shown as `⇥`) |
 | Submit review     | `S` in review         | `tab` cycle approve / request changes / comment · type a summary · `ctrl+s` send |
 | Workflow runs     | `:runs` or `:runs owner/repo` | runs of the selected PR's head commit (or the repository) · `enter` jobs · `o` browser · `R` refresh · `esc` back |
 | Jobs and steps    | `enter` on a run              | jobs with their steps, state and duration · cursor starts on the failed step · `f`/`F` next/previous failure · `o` browser at the step · `R` refresh · `esc` runs |

@@ -37,6 +37,9 @@ func TestSanitize(t *testing.T) {
 	if got := SanitizeLines("a\nb\x1b[1m"); got != "a\nb" {
 		t.Errorf("SanitizeLines = %q", got)
 	}
+	if got := SanitizeCode("\tall:\x1b]0;t\x07 x\ny"); got != "\tall: x y" {
+		t.Errorf("SanitizeCode = %q, want tabs kept and controls removed", got)
+	}
 }
 
 func FuzzSanitize(f *testing.F) {
@@ -44,17 +47,24 @@ func FuzzSanitize(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, in string) {
-		out := Sanitize(in)
-		if !utf8.ValidString(out) {
-			t.Fatalf("invalid UTF-8 out of %q", in)
-		}
-		for _, r := range out {
-			if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
-				t.Fatalf("control rune %U survived in %q", r, out)
-			}
-		}
-		if strings.ContainsRune(out, 0x1b) {
-			t.Fatalf("ESC survived in %q", out)
-		}
+		checkNoControls(t, in, Sanitize(in), "")
+		checkNoControls(t, in, SanitizeLines(in), "\n")
+		checkNoControls(t, in, SanitizeCode(in), "\t")
 	})
+}
+
+// checkNoControls fails if out is invalid UTF-8 or holds a control rune other than allowed.
+func checkNoControls(t *testing.T, in, out, allowed string) {
+	t.Helper()
+	if !utf8.ValidString(out) {
+		t.Fatalf("invalid UTF-8 out of %q", in)
+	}
+	for _, r := range out {
+		if strings.ContainsRune(allowed, r) {
+			continue
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			t.Fatalf("control rune %U survived in %q", r, out)
+		}
+	}
 }

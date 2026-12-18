@@ -17,3 +17,4 @@
 | PERF-NFR-01 | First frame within 300 ms; data loads asynchronously.                           | P1       | Partial (async loading; not measured) |
 | PERF-NFR-02 | Local SQLite cache for lists and drafts; instant start with stale-while-revalidate. | P1   | Todo   |
 | PERF-NFR-03 | Diffs over 5,000 lines render virtualised without lag.                          | P1       | Todo   |
+| PERF-NFR-04 | Patch parsing reads only up to the row cap, and building a suggestion is linear in the line length. | P0       | Done   |

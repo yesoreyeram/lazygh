@@ -61,7 +61,8 @@ func Parse(patch string, maxRows int) (rows []Row, truncated bool) {
 	}
 	var oldLine, newLine int
 	inHunk := false
-	for _, line := range strings.Split(strings.TrimSuffix(patch, "\n"), "\n") {
+	// SplitSeq yields lines lazily, so a huge patch costs no more than maxRows lines (SEC-FR-04).
+	for line := range strings.SplitSeq(strings.TrimSuffix(patch, "\n"), "\n") {
 		if maxRows > 0 && len(rows) >= maxRows {
 			return rows, true
 		}

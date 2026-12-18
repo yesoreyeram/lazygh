@@ -27,3 +27,4 @@ legacy `position`.
 | REV-NFR-03  | Drafts survive restarts (local store) and are never sent before submit.                      | P1       | Partial (never sent before submit; not persisted) |
 | REV-NFR-04  | Files whose patch GitHub omits (binary or too large) show a clear placeholder.               | P0       | Done   |
 | REV-NFR-05  | The head SHA is checked again after the files load; a push in between restarts the load, so `commit_id` always matches the diff shown. | P0 | Done |
+| REV-NFR-06  | A suggestion reproduces the replaced line byte for byte, tabs included: the editor shows a tab as `⇥`, `tab` inserts one, and pasted tabs are kept. | P0 | Done |

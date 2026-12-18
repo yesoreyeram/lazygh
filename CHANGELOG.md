@@ -25,6 +25,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Suggestions on tab-indented lines (Makefiles, Go) keep their tabs: the editor shows a tab as
+  `⇥`, `tab` inserts one, and the suggestion is sent with real tabs (REV-NFR-06).
+- Pasting into a comment, the review summary or the `:` command bar works; the text used to be
+  dropped. Text areas now follow the terminal size, and the review's file list scrolls to the
+  selected file (TUI-NFR-04).
+- Very large patches and long backtick runs no longer cost time and memory beyond the row cap
+  (PERF-NFR-04).
 - `--host`, `GH_HOST` and gh's default host are validated before the token is used: a value such
   as `github.com@attacker.example` (userinfo), a query, a fragment or a non-http(s) scheme is
   refused with an error instead of reaching the API client (SEC-FR-08).

@@ -2,6 +2,7 @@ package review
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/yesoreyeram/lazygh/internal/github"
@@ -85,10 +86,27 @@ func TestSubmission(t *testing.T) {
 }
 
 func TestSuggestionBody(t *testing.T) {
-	if got := SuggestionBody("x := 1"); got != "```suggestion\nx := 1\n```" {
-		t.Errorf("got %q", got)
+	tests := []struct{ in, want string }{
+		{in: "x := 1", want: "```suggestion\nx := 1\n```"},
+		{in: "a ` b", want: "```suggestion\na ` b\n```"},
+		{in: "a ``` b", want: "````suggestion\na ``` b\n````"},
+		{in: "`` a ````` b ``", want: "``````suggestion\n`` a ````` b ``\n``````"},
+		{in: "\tcc -o $@ $<", want: "```suggestion\n\tcc -o $@ $<\n```"},
 	}
-	if got := SuggestionBody("a ``` b"); got != "````suggestion\na ``` b\n````" {
-		t.Errorf("fence not lengthened: %q", got)
+	for _, tt := range tests {
+		if got := SuggestionBody(tt.in); got != tt.want {
+			t.Errorf("SuggestionBody(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+// A long backtick run must not make fence building quadratic (it used to grow the fence one
+// backtick at a time and rescan the text each time).
+func TestSuggestionBodyLongBacktickRun(t *testing.T) {
+	in := strings.Repeat("`", 200_000)
+	got := SuggestionBody(in)
+	fence := strings.Repeat("`", 200_001)
+	if !strings.HasPrefix(got, fence+"suggestion\n") || !strings.HasSuffix(got, "\n"+fence) {
+		t.Fatalf("fence is not one longer than the run")
 	}
 }

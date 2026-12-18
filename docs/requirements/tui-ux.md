@@ -18,3 +18,4 @@
 | TUI-NFR-01  | Usable at 80×24; tables truncate with `…` instead of wrapping.                  | P0       | Done   |
 | TUI-NFR-02  | Meaning never by colour alone (glyphs ✓ ✗ ● ○); `NO_COLOR` respected.           | P0       | Done   |
 | TUI-NFR-03  | `Update` never blocks; all I/O runs in commands with a visible loading state.   | P0       | Done   |
+| TUI-NFR-04  | Text fields (comment, summary, `:` bar) receive pasted text and cursor blinks, and are sized to the area they are drawn in; side panels scroll to keep the selection visible. | P0 | Done |

@@ -91,6 +91,10 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.width, a.height = msg.Width, msg.Height
+		a.command.SetWidth(max(a.width-14, 10))
+		if a.hasReview {
+			a.review = a.review.resize(a.width, a.bodyHeight())
+		}
 		return a, nil
 	case viewerLoadedMsg:
 		return a.handleViewer(msg)
@@ -118,7 +122,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.jobs, cmd = a.jobs.Update(msg)
 		return a, cmd
 	case openReviewMsg:
-		a.review = newReview(a.deps, msg.repo, msg.number)
+		a.review = newReview(a.deps, msg.repo, msg.number).resize(a.width, a.bodyHeight())
 		a.hasReview, a.back, a.screen = true, a.screen, screenReview
 		a.status = ""
 		return a, a.review.load()
@@ -127,13 +131,28 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return a.handleKey(msg)
 	}
+	return a.routeOther(msg)
+}
+
+// routeOther delivers the remaining messages: paste goes to the field that has the keyboard,
+// cursor blinks to the command bar (blink messages carry their field's id, so others ignore
+// them), and review results to the open review.
+func (a App) routeOther(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmds []tea.Cmd
+	if a.commandMode {
+		var cmd tea.Cmd
+		a.command, cmd = a.command.Update(msg)
+		cmds = append(cmds, cmd)
+		if _, isPaste := msg.(tea.PasteMsg); isPaste {
+			return a, cmd
+		}
+	}
 	if a.hasReview {
-		// prLoadedMsg, reviewSubmittedMsg and text-field blink messages.
 		var cmd tea.Cmd
 		a.review, cmd = a.review.Update(msg)
-		return a, cmd
+		cmds = append(cmds, cmd)
 	}
-	return a, nil
+	return a, tea.Batch(cmds...)
 }
 
 func (a App) handleViewer(msg viewerLoadedMsg) (tea.Model, tea.Cmd) {
@@ -346,12 +365,17 @@ func (a App) render() string {
 	if a.width < minWidth || a.height < minHeight {
 		return fmt.Sprintf("Terminal too small: %d×%d (need %d×%d)", a.width, a.height, minWidth, minHeight)
 	}
-	bodyHeight := a.height - 3
+	bodyHeight := a.bodyHeight()
 	body := a.screenView(bodyHeight)
 	if a.showHelp {
 		body = a.helpView(bodyHeight)
 	}
 	return strings.Join([]string{a.headerLine(), a.hintsLine(), body, a.footerLine()}, "\n")
+}
+
+// bodyHeight is the screen area between the header and hint lines and the footer.
+func (a App) bodyHeight() int {
+	return a.height - 3
 }
 
 func (a App) screenView(height int) string {
