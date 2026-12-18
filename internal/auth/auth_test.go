@@ -32,10 +32,10 @@ func TestResolve(t *testing.T) {
 		wantSource string
 		wantErr    bool
 	}{
-		{name: "lazygh env wins", env: map[string]string{EnvToken: " a "}, ghToken: "b", wantSource: EnvToken},
+		{name: "lazygh env wins", env: map[string]string{EnvVar: " a "}, ghToken: "b", wantSource: EnvVar},
 		{name: "falls back to gh", ghToken: "b", wantSource: "oauth_token"},
 		{name: "nothing found", wantErr: true},
-		{name: "blank values ignored", env: map[string]string{EnvToken: "  "}, ghToken: " ", wantErr: true},
+		{name: "blank values ignored", env: map[string]string{EnvVar: "  "}, ghToken: " ", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

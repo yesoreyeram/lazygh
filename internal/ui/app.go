@@ -293,7 +293,10 @@ func (a App) headerLine() string {
 }
 
 func (a App) hintsLine() string {
-	hints := append(append([]theme.Hint{}, a.currentHints()...), globalHints...)
+	hints := a.currentHints()
+	if a.screen != screenReview || !a.review.CapturesInput() {
+		hints = append(append([]theme.Hint{}, hints...), globalHints...)
+	}
 	return " " + theme.Hints(hints, a.width-1)
 }
 

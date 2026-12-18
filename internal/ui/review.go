@@ -361,7 +361,7 @@ func (m reviewModel) View(width, height int) string {
 		bottomHeight = min(9, height/2)
 		bottom = m.editorView(width, bottomHeight)
 	case modeSubmit:
-		bottomHeight = min(15, height-4)
+		bottomHeight = min(14, height-6)
 		bottom = m.submitView(width, bottomHeight)
 	}
 	top := m.browseView(width, height-bottomHeight)

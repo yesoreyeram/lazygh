@@ -32,8 +32,8 @@ notifications, so use `gh auth login` or a classic token. For GitHub Enterprise 
 | ----------------- | --------------------- | -------------------------------------------------------------------- |
 | Notifications     | `:inbox` (start)      | `enter` review · `d` done · `r` read · `o` browser · `R` refresh     |
 | Pull requests     | `:prs`                | `tab` review-requested / authored · `enter` review · `o` browser     |
-| Diff review       | `enter` on a PR       | `j/k` line · `]`/`[` file · `c` comment · `s` suggest · `x` delete draft · `S` submit |
-| Submit review     | `S` in review         | `1` approve · `2` request changes · `3` comment · `ctrl+s` send       |
+| Diff review       | `enter` on a PR       | `j/k` line · `]`/`[` file · `c` comment · `s` suggest · `x` delete draft · `S` submit · `ctrl+s` saves a comment |
+| Submit review     | `S` in review         | `tab` cycle approve / request changes / comment · type a summary · `ctrl+s` send |
 
 Everywhere: `:` command bar · `?` help · `esc` back · `q` quit · `ctrl+c` exit.
 

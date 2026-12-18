@@ -19,10 +19,9 @@ type prList struct {
 }
 
 type prsModel struct {
-	deps   Deps
-	query  github.PRQuery
-	lists  map[github.PRQuery]*prList
-	height int
+	deps  Deps
+	query github.PRQuery
+	lists map[github.PRQuery]*prList
 }
 
 func newPRs(deps Deps) prsModel {

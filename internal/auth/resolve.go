@@ -9,8 +9,8 @@ import (
 // DefaultHost is used when no host is configured anywhere.
 const DefaultHost = "github.com"
 
-// EnvToken is lazygh's own token variable; it wins over every other source.
-const EnvToken = "LAZYGH_TOKEN"
+// EnvVar names lazygh's own token environment variable; it wins over every other source.
+const EnvVar = "LAZYGH_TOKEN"
 
 // ErrNoToken means no source had a token for the host.
 var ErrNoToken = errors.New("no GitHub token found")
@@ -55,8 +55,8 @@ func (r Resolver) Host(flagHost string) string {
 // Resolve returns credentials for host, trying LAZYGH_TOKEN first and then gh's sources.
 func (r Resolver) Resolve(host string) (Credentials, error) {
 	if r.Getenv != nil {
-		if v := strings.TrimSpace(r.Getenv(EnvToken)); v != "" {
-			return Credentials{Host: host, Token: NewToken(v), Source: EnvToken}, nil
+		if v := strings.TrimSpace(r.Getenv(EnvVar)); v != "" {
+			return Credentials{Host: host, Token: NewToken(v), Source: EnvVar}, nil
 		}
 	}
 	if r.GHToken != nil {
@@ -64,7 +64,7 @@ func (r Resolver) Resolve(host string) (Credentials, error) {
 			return Credentials{Host: host, Token: NewToken(strings.TrimSpace(v)), Source: source}, nil
 		}
 	}
-	return Credentials{}, fmt.Errorf("%w for %s: run `gh auth login --hostname %s` or set %s", ErrNoToken, host, host, EnvToken)
+	return Credentials{}, fmt.Errorf("%w for %s: run `gh auth login --hostname %s` or set %s", ErrNoToken, host, host, EnvVar)
 }
 
 // normalizeHost strips a scheme, path and trailing slash so "https://ghe.example.com/" and
