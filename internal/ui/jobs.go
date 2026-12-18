@@ -107,8 +107,25 @@ func (m jobsModel) handleKey(key string) (jobsModel, tea.Cmd) {
 		if url, ok := m.selectedURL(); ok {
 			return m, m.deps.openURLCmd(url)
 		}
+	case "enter", "l":
+		return m, m.openLog()
 	}
 	return m, nil
+}
+
+// openLog asks the app to show the selected job's log, at the selected step.
+func (m jobsModel) openLog() tea.Cmd {
+	if len(m.rows) == 0 {
+		return nil
+	}
+	r := m.rows[m.cursor.pos]
+	job := m.jobs[r.job]
+	step := 0
+	if !r.isJob() {
+		step = job.Steps[r.step].Number
+	}
+	run := m.run
+	return func() tea.Msg { return openLogMsg{run: run, job: job, step: step} }
 }
 
 func (m jobsModel) jumpToFailure(forward bool) (jobsModel, tea.Cmd) {
@@ -182,7 +199,7 @@ func (m jobsModel) runLabel() string {
 
 func (m jobsModel) Hints() []theme.Hint {
 	return []theme.Hint{
-		{Key: "f/F", Desc: "next/prev failure"}, {Key: "o", Desc: "browser"},
+		{Key: "enter", Desc: "log"}, {Key: "f/F", Desc: "next/prev failure"}, {Key: "o", Desc: "browser"},
 		{Key: "R", Desc: "refresh"}, {Key: "esc", Desc: "runs"},
 	}
 }

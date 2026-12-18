@@ -36,9 +36,11 @@ type Options struct {
 }
 
 // REST implements Client with go-gh's REST client. Every path is built here from trusted parts;
-// URLs found in API payloads are never requested, so the token only goes to the configured host.
+// URLs found in API payloads are never requested, so the token only goes to the configured host;
+// the redirect to job log storage is followed without it (SEC-FR-09).
 type REST struct {
 	api     *api.RESTClient
+	logs    *api.RESTClient // follows log redirects over https only (SEC-FR-09)
 	headers *headerRecorder
 }
 
@@ -54,7 +56,7 @@ func NewREST(opts Options) (*REST, error) {
 		base = http.DefaultTransport
 	}
 	recorder := &headerRecorder{base: base}
-	client, err := api.NewRESTClient(api.ClientOptions{
+	clientOpts := api.ClientOptions{
 		Host:      opts.Host,
 		AuthToken: opts.Token.Value(),
 		Timeout:   opts.Timeout,
@@ -62,11 +64,17 @@ func NewREST(opts Options) (*REST, error) {
 		// go-gh otherwise honours GH_DEBUG and writes request logs, headers included, to
 		// stderr underneath the TUI. lazygh never logs requests (SEC-FR-07).
 		LogIgnoreEnv: true,
-	})
+	}
+	client, err := api.NewRESTClient(clientOpts)
 	if err != nil {
 		return nil, fmt.Errorf("github client: %w", err)
 	}
-	return &REST{api: client, headers: recorder}, nil
+	clientOpts.CheckRedirect = checkLogRedirect
+	logs, err := api.NewRESTClient(clientOpts)
+	if err != nil {
+		return nil, fmt.Errorf("github log client: %w", err)
+	}
+	return &REST{api: client, logs: logs, headers: recorder}, nil
 }
 
 func (c *REST) Scopes() []string     { return c.headers.grantedScopes() }

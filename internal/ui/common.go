@@ -153,6 +153,19 @@ type jobsLoadedMsg struct {
 	err   error
 }
 
+type jobLogLoadedMsg struct {
+	jobID int64
+	log   github.JobLog
+	err   error
+}
+
+// openLogMsg asks the app to open a job's log, at one step when step > 0.
+type openLogMsg struct {
+	run  github.WorkflowRun
+	job  github.WorkflowJob
+	step int
+}
+
 // openJobsMsg asks the app to open the jobs of a workflow run.
 type openJobsMsg struct {
 	run github.WorkflowRun

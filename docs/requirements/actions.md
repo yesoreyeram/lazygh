@@ -6,7 +6,9 @@
 | ---------- | ------------------------------------------------------------------------------------ | -------- | ------ |
 | ACT-FR-01  | `:runs` lists workflow runs for a repository or a PR's head commit.                  | P1       | Done   |
 | ACT-FR-02  | Jobs and steps with status and duration; jump to the failed step.                    | P1       | Done   |
-| ACT-FR-03  | Logs with error highlighting and `n` for next error; follow running jobs.            | P1       | Todo   |
+| ACT-FR-03  | Logs with error highlighting and `n` for next error; opens at the selected step.     | P1       | Done   |
 | ACT-FR-04  | Re-run failed jobs or the whole run.                                                 | P1       | Todo   |
 | ACT-FR-05  | Runs of a PR's head commit refresh while any run is queued or in progress.           | P1       | Todo   |
 | ACT-FR-06  | Filter runs by workflow, branch and status (`/` and `:runs` arguments).              | P2       | Todo   |
+| ACT-FR-07  | Follow a running job's log: refresh while the job runs and stay at the end.          | P1       | Todo   |
+| ACT-FR-08  | Collapse and expand `##[group]` sections of a log.                                   | P2       | Todo   |

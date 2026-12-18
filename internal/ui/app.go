@@ -22,6 +22,7 @@ const (
 	screenReview
 	screenRuns
 	screenJobs
+	screenLog
 )
 
 const (
@@ -48,6 +49,7 @@ type App struct {
 	runs      runsModel
 	runsBack  screenID
 	jobs      jobsModel
+	log       logModel
 
 	commandMode bool
 	command     textinput.Model
@@ -95,6 +97,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.hasReview {
 			a.review = a.review.resize(a.width, a.bodyHeight())
 		}
+		a.log = a.log.resize(a.bodyHeight())
 		return a, nil
 	case viewerLoadedMsg:
 		return a.handleViewer(msg)
@@ -120,6 +123,14 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case jobsLoadedMsg:
 		var cmd tea.Cmd
 		a.jobs, cmd = a.jobs.Update(msg)
+		return a, cmd
+	case openLogMsg:
+		a.log = newLog(a.deps, msg.run, msg.job, msg.step).resize(a.bodyHeight())
+		a.screen, a.status = screenLog, ""
+		return a, a.log.load()
+	case jobLogLoadedMsg:
+		var cmd tea.Cmd
+		a.log, cmd = a.log.Update(msg)
 		return a, cmd
 	case openReviewMsg:
 		a.review = newReview(a.deps, msg.repo, msg.number).resize(a.width, a.bodyHeight())
@@ -223,6 +234,9 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case screenJobs:
 			a.screen = screenRuns
 			return a, nil
+		case screenLog:
+			a.screen = screenJobs
+			return a, nil
 		}
 	}
 	var cmd tea.Cmd
@@ -237,6 +251,8 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		a.runs, cmd = a.runs.Update(msg)
 	case screenJobs:
 		a.jobs, cmd = a.jobs.Update(msg)
+	case screenLog:
+		a.log, cmd = a.log.Update(msg)
 	}
 	return a, cmd
 }
@@ -244,6 +260,11 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // pendingDraft reports whether an open review holds comments that leaving it would lose.
 func (a App) pendingDraft() bool {
 	return a.hasReview && a.review.draft.Len() > 0
+}
+
+// onActionsScreen reports whether the runs, jobs or log screen is showing.
+func (a App) onActionsScreen() bool {
+	return a.screen == screenRuns || a.screen == screenJobs || a.screen == screenLog
 }
 
 // leaveRuns returns to the screen the runs list was opened from.
@@ -315,7 +336,7 @@ func (a App) openRuns(arg string) (tea.Model, tea.Cmd) {
 		a.status, a.statusErr = err.Error(), true
 		return a, nil
 	}
-	if a.screen != screenRuns && a.screen != screenJobs {
+	if !a.onActionsScreen() {
 		a.runsBack = a.screen
 	}
 	a.runs = newRuns(a.deps, target)
@@ -346,7 +367,7 @@ func (a App) runsTargetFor(arg string) (runsTarget, error) {
 		}
 	case screenReview:
 		return runsTarget{repo: a.review.repo, pr: a.review.number, headSHA: a.review.detail.HeadSHA}, nil
-	case screenRuns, screenJobs:
+	case screenRuns, screenJobs, screenLog:
 		return runsTarget{repo: a.runs.target.repo, pr: a.runs.target.pr}, nil
 	}
 	return runsTarget{}, errors.New("nothing selected; use :runs owner/repo")
@@ -388,6 +409,8 @@ func (a App) screenView(height int) string {
 		return a.runs.View(a.width, height)
 	case screenJobs:
 		return a.jobs.View(a.width, height)
+	case screenLog:
+		return a.log.View(a.width, height)
 	default:
 		return a.inbox.View(a.width, height)
 	}
@@ -403,6 +426,8 @@ func (a App) currentHints() []theme.Hint {
 		return a.runs.Hints()
 	case screenJobs:
 		return a.jobs.Hints()
+	case screenLog:
+		return a.log.Hints()
 	default:
 		return a.inbox.Hints()
 	}
@@ -459,10 +484,13 @@ func (a App) footerLine() string {
 
 func (a App) breadcrumb() string {
 	switch a.screen {
-	case screenRuns, screenJobs:
+	case screenRuns, screenJobs, screenLog:
 		crumb := a.crumbFor(a.runsBack) + " › <runs> " + theme.Sanitize(a.runs.target.String())
-		if a.screen == screenJobs {
+		if a.screen != screenRuns {
 			crumb += " › <jobs> " + theme.Sanitize(a.jobs.runLabel())
+		}
+		if a.screen == screenLog {
+			crumb += " › <log> " + theme.Sanitize(a.log.job.Name)
 		}
 		return crumb
 	}

@@ -35,7 +35,8 @@ notifications, so use `gh auth login` or a classic token. For GitHub Enterprise 
 | Diff review       | `enter` on a PR       | `j/k` line · `]`/`[` file · `c` comment · `s` suggest · `x` delete draft · `S` submit · `ctrl+s` saves a comment · `tab` in a comment inserts a tab (shown as `⇥`) |
 | Submit review     | `S` in review         | `tab` cycle approve / request changes / comment · type a summary · `ctrl+s` send |
 | Workflow runs     | `:runs` or `:runs owner/repo` | runs of the selected PR's head commit (or the repository) · `enter` jobs · `o` browser · `R` refresh · `esc` back |
-| Jobs and steps    | `enter` on a run              | jobs with their steps, state and duration · cursor starts on the failed step · `f`/`F` next/previous failure · `o` browser at the step · `R` refresh · `esc` runs |
+| Jobs and steps    | `enter` on a run              | jobs with their steps, state and duration · cursor starts on the failed step · `f`/`F` next/previous failure · `enter` log · `o` browser at the step · `R` refresh · `esc` runs |
+| Job log           | `enter` on a job or step      | the job's log, opened at the step's first error · errors `✗`, warnings `!`, groups `▸`, commands `$` · `n`/`N` next/previous error · `g`/`G` top/end · `o` browser · `R` refresh · `esc` jobs |
 
 Everywhere: `:` command bar · `?` help · `esc` back · `q` quit · `ctrl+c` exit.
 

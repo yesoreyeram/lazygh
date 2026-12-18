@@ -20,10 +20,17 @@ All notable changes to this project are documented here. The format follows
   (ACT-FR-01).
 - `enter` on a workflow run shows its jobs and steps with state and duration; the cursor starts on
   the failed step, `f`/`F` jump between failures and `o` opens the job at that step (ACT-FR-02).
+- `enter` on a job or step shows its log, opened at the step's first error, with errors,
+  warnings, groups and commands marked by glyph and colour; `n`/`N` jump between errors
+  (ACT-FR-03). Only the last 4 MiB of a very long log is kept, and the token never leaves the
+  GitHub host when the log is fetched from storage (SEC-FR-09).
 - Repo standards: mise tasks, golangci-lint, CI, CodeQL, Dependabot, agent instructions,
   requirement docs.
 
 ### Fixed
+
+- A comment or suggestion that contains a literal `⇥` is saved as written instead of turning
+  that character into a tab (REV-NFR-06, #18).
 
 - Suggestions on tab-indented lines (Makefiles, Go) keep their tabs: the editor shows a tab as
   `⇥`, `tab` inserts one, and the suggestion is sent with real tabs (REV-NFR-06).

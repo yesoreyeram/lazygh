@@ -32,6 +32,18 @@ func TestPasteReachesTextFields(t *testing.T) {
 			t.Fatalf("submitted %+v", fake.Submitted)
 		}
 	})
+	t.Run("comment editor keeps literal tab markers", func(t *testing.T) {
+		fake := sampleFake()
+		h := newHarness(t, fake)
+		h.key("enter")
+		h.key("c")
+		h.send(tea.PasteMsg{Content: "a⇥b\tc"})
+		h.assertView("a" + markerEscape + tabMarker + "b" + tabMarker + "c")
+		h.submitComment()
+		if len(fake.Submitted) != 1 || fake.Submitted[0].Comments[0].Body != "a⇥b\tc" {
+			t.Fatalf("submitted %+v", fake.Submitted)
+		}
+	})
 	t.Run("review summary", func(t *testing.T) {
 		fake := sampleFake()
 		h := newHarness(t, fake)

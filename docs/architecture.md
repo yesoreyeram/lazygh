@@ -3,10 +3,11 @@
 ```
 cmd/lazygh            flags → auth.Resolve → github.NewREST → ui.New → tea.Program
    │
-internal/ui           Bubble Tea models (app shell, inbox, prs, review, submit, runs, jobs, help)
+internal/ui           Bubble Tea models (app shell, inbox, prs, review, submit, runs, jobs, log, help)
    │  tea.Cmd → typed messages; Update never does I/O
 internal/review       pending review: draft comments keyed by file/line/side, verdict, body
 internal/diff         unified patch → rows with old/new line numbers and commentable side
+internal/joblog       Actions job log → lines with timestamp and kind (error, warning, group…)
    │
 internal/github       Client interface (consumer-facing) · REST implementation (go-gh) · Fake
    │  rate-limit and scope headers captured by a RoundTripper
@@ -34,3 +35,7 @@ internal/auth         token resolution and the redacting Token type
   request headers, the token included, underneath the TUI.
 - **Sanitise at the edge of rendering.** Every remote string passes through `theme.Sanitize`
   before it is styled.
+- **Job logs: one redirect, no token.** `GET …/actions/jobs/{id}/logs` answers with a redirect to
+  short-lived log storage. A second go-gh client follows it only over https and for at most two
+  hops; go-gh attaches the token only to the configured host, so the storage host never sees it.
+  The body is read with a bounded tail buffer (4 MiB): failures are at the end of a log.

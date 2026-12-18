@@ -16,7 +16,7 @@ the `gh` binary for data.
 
 - `mise install && mise run setup` once.
 - `mise run ci` before every push: lint, race tests, security (gosec, govulncheck), build.
-- `mise run test:fuzz` after touching parsers (`internal/diff`, `internal/github` headers) or the sanitizer.
+- `mise run test:fuzz` after touching parsers (`internal/diff`, `internal/joblog`, `internal/github` headers), the sanitizer or the comment editor encoding.
 - `mise run run` builds and starts the app.
 
 Without mise, run the commands in `mise.toml` directly. Go is pinned to 1.27.5; without mise use
@@ -30,6 +30,7 @@ Without mise, run the commands in `mise.toml` directly. Go is pinned to 1.27.5; 
 | `internal/auth`      | Token resolution (flag → env → gh config/keyring) and redaction      |
 | `internal/github`    | `Client` interface + go-gh REST implementation; domain types         |
 | `internal/diff`      | Unified patch parser that maps rows to `line`/`side` for comments     |
+| `internal/joblog`    | Actions job log parser: timestamps, `##[error]`/`##[group]` markers   |
 | `internal/review`    | Pending review state (draft comments, verdict) independent of the UI |
 | `internal/ui`        | Bubble Tea models: app shell, inbox, PR list, diff review, submit    |
 | `internal/ui/theme`  | Lip Gloss styles; the only place colours are defined                 |

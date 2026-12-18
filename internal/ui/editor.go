@@ -12,14 +12,64 @@ import (
 // the draft is saved.
 const tabMarker = "⇥"
 
-// toEditor prepares a comment body for the editor.
+// markerEscape precedes a literal tabMarker or markerEscape in the editor, so text that really
+// contains those characters survives the round trip (REV-NFR-06): "a⇥b<tab>c" is edited as
+// "a⧵⇥b⇥c" and saved as it was.
+const markerEscape = "⧵"
+
+// toEditor prepares a comment body for the editor: tabs become markers and literal marker
+// characters are escaped. It works on bytes so that any input, even invalid UTF-8, round-trips.
 func toEditor(body string) string {
-	return strings.ReplaceAll(body, "\t", tabMarker)
+	var b strings.Builder
+	b.Grow(len(body))
+	for i := 0; i < len(body); {
+		switch {
+		case body[i] == '\t':
+			b.WriteString(tabMarker)
+			i++
+		case escapableAt(body, i) != "":
+			literal := escapableAt(body, i)
+			b.WriteString(markerEscape + literal)
+			i += len(literal)
+		default:
+			b.WriteByte(body[i])
+			i++
+		}
+	}
+	return b.String()
 }
 
-// fromEditor turns the editor's value back into the comment body.
+// fromEditor turns the editor's value back into the comment body. An escape followed by a marker
+// or another escape is that literal character; an escape followed by anything else (typed by
+// hand) is kept as it is.
 func fromEditor(value string) string {
-	return strings.ReplaceAll(value, tabMarker, "\t")
+	var b strings.Builder
+	b.Grow(len(value))
+	for i := 0; i < len(value); {
+		switch {
+		case strings.HasPrefix(value[i:], markerEscape) && escapableAt(value, i+len(markerEscape)) != "":
+			literal := escapableAt(value, i+len(markerEscape))
+			b.WriteString(literal)
+			i += len(markerEscape) + len(literal)
+		case strings.HasPrefix(value[i:], tabMarker):
+			b.WriteByte('\t')
+			i += len(tabMarker)
+		default:
+			b.WriteByte(value[i])
+			i++
+		}
+	}
+	return b.String()
+}
+
+// escapableAt returns the marker or escape character starting at s[i], or "".
+func escapableAt(s string, i int) string {
+	for _, c := range []string{tabMarker, markerEscape} {
+		if strings.HasPrefix(s[i:], c) {
+			return c
+		}
+	}
+	return ""
 }
 
 // pasteForEditor keeps the tabs of pasted text as markers.

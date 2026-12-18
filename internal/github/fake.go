@@ -21,6 +21,7 @@ type Fake struct {
 	Files         map[int][]ChangedFile
 	Runs          []WorkflowRun           // WorkflowRuns returns those of the requested repo and head
 	Jobs          map[int64][]WorkflowJob // WorkflowJobs returns those of the requested run
+	Logs          map[int64]JobLog        // JobLog returns the log of the requested job
 	GrantedScopes []string
 	Rate          RateLimit
 	Err           error // returned by every call when set
@@ -110,6 +111,10 @@ func (f *Fake) WorkflowRuns(_ context.Context, repo Repo, filter RunFilter) ([]W
 
 func (f *Fake) WorkflowJobs(_ context.Context, repo Repo, runID int64) ([]WorkflowJob, error) {
 	return f.Jobs[runID], f.record(fmt.Sprintf("WorkflowJobs %s/%d", repo, runID))
+}
+
+func (f *Fake) JobLog(_ context.Context, repo Repo, jobID int64) (JobLog, error) {
+	return f.Logs[jobID], f.record(fmt.Sprintf("JobLog %s/%d", repo, jobID))
 }
 
 func (f *Fake) Scopes() []string     { return f.GrantedScopes }

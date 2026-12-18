@@ -231,6 +231,7 @@ type Client interface {
 	SubmitReview(ctx context.Context, repo Repo, number int, review ReviewSubmission) error
 	WorkflowRuns(ctx context.Context, repo Repo, filter RunFilter) ([]WorkflowRun, error)
 	WorkflowJobs(ctx context.Context, repo Repo, runID int64) ([]WorkflowJob, error)
+	JobLog(ctx context.Context, repo Repo, jobID int64) (JobLog, error)
 	// Scopes are the OAuth scopes reported by the last response (empty for fine-grained tokens).
 	Scopes() []string
 	RateLimit() RateLimit
