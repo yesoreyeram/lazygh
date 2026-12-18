@@ -1,0 +1,155 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/yesoreyeram/lazygh/internal/github"
+	"github.com/yesoreyeram/lazygh/internal/ui/theme"
+)
+
+type prList struct {
+	items   []github.PullRequest
+	cursor  listCursor
+	loading bool
+	loaded  bool
+	err     error
+}
+
+type prsModel struct {
+	deps   Deps
+	query  github.PRQuery
+	lists  map[github.PRQuery]*prList
+	height int
+}
+
+func newPRs(deps Deps) prsModel {
+	return prsModel{
+		deps:  deps,
+		query: github.PRReviewRequested,
+		lists: map[github.PRQuery]*prList{github.PRReviewRequested: {}, github.PRAuthored: {}},
+	}
+}
+
+func (m prsModel) load(q github.PRQuery) tea.Cmd {
+	m.lists[q].loading = true
+	deps := m.deps
+	return func() tea.Msg {
+		ctx, cancel := deps.ctx()
+		defer cancel()
+		items, err := deps.Client.PullRequests(ctx, q)
+		return prsLoadedMsg{query: q, items: items, err: err}
+	}
+}
+
+// ensureLoaded starts loading the current list the first time it is shown.
+func (m prsModel) ensureLoaded() tea.Cmd {
+	l := m.lists[m.query]
+	if l.loaded || l.loading {
+		return nil
+	}
+	return m.load(m.query)
+}
+
+func (m prsModel) Update(msg tea.Msg) (prsModel, tea.Cmd) {
+	switch msg := msg.(type) {
+	case prsLoadedMsg:
+		l := m.lists[msg.query]
+		l.loading, l.loaded, l.err = false, true, msg.err
+		if msg.err == nil {
+			l.items = msg.items
+			l.cursor.clamp(len(l.items))
+		}
+		return m, nil
+	case tea.KeyPressMsg:
+		return m.handleKey(msg.String())
+	}
+	return m, nil
+}
+
+func (m prsModel) handleKey(key string) (prsModel, tea.Cmd) {
+	l := m.lists[m.query]
+	if l.cursor.handleKey(key, len(l.items), 10) {
+		return m, nil
+	}
+	switch key {
+	case "tab":
+		if m.query == github.PRReviewRequested {
+			m.query = github.PRAuthored
+		} else {
+			m.query = github.PRReviewRequested
+		}
+		return m, m.ensureLoaded()
+	case "R":
+		return m, m.load(m.query)
+	}
+	if len(l.items) == 0 {
+		return m, nil
+	}
+	pr := l.items[l.cursor.pos]
+	switch key {
+	case "enter":
+		return m, func() tea.Msg { return openReviewMsg{repo: pr.Repo, number: pr.Number} }
+	case "o":
+		return m, m.deps.openURLCmd(m.deps.webURL(pr.Repo, "pull", pr.Number))
+	}
+	return m, nil
+}
+
+func (m prsModel) Title() string {
+	n := len(m.lists[m.query].items)
+	if m.query == github.PRAuthored {
+		return fmt.Sprintf("Pull requests · authored by you (%d)", n)
+	}
+	return fmt.Sprintf("Pull requests · review requested (%d)", n)
+}
+
+func (m prsModel) Hints() []theme.Hint {
+	return []theme.Hint{{Key: "enter", Desc: "review"}, {Key: "tab", Desc: "requested/authored"}, {Key: "o", Desc: "browser"}, {Key: "R", Desc: "refresh"}}
+}
+
+// View draws the screen as one titled panel.
+func (m prsModel) View(width, height int) string {
+	return theme.Panel(m.Title(), m.content(width-2, height-2), width, height, true)
+}
+
+func (m prsModel) content(width, height int) string {
+	l := m.lists[m.query]
+	switch {
+	case !l.loaded && l.err == nil:
+		return emptyState("Loading pull requests…")
+	case l.err != nil && len(l.items) == 0:
+		return emptyState("Couldn't load pull requests: " + theme.Sanitize(l.err.Error()))
+	case len(l.items) == 0:
+		if m.query == github.PRAuthored {
+			return emptyState("You have no open pull requests.")
+		}
+		return emptyState("No reviews waiting on you.")
+	}
+	widths := []int{26, 7, 0, 14, 5}
+	header := " " + theme.Muted.Render(columns(width-2, []string{"REPO", "#", "TITLE", "AUTHOR", "AGE"}, widths))
+	lines := []string{header}
+	start := l.cursor.window(height - 1)
+	end := min(start+height-1, len(l.items))
+	now := m.deps.now()
+	for i := start; i < end; i++ {
+		pr := l.items[i]
+		number := theme.Good.Render(fmt.Sprint(pr.Number))
+		title := theme.Sanitize(pr.Title)
+		if pr.Draft {
+			number = theme.Muted.Render(fmt.Sprint(pr.Number))
+			title = theme.Muted.Render("draft · ") + title
+		}
+		row := columns(width-2, []string{
+			theme.Sanitize(pr.Repo.String()), number, title,
+			theme.Sanitize(pr.Author), theme.Muted.Render(relTime(now, pr.UpdatedAt)),
+		}, widths)
+		if i == l.cursor.pos {
+			row = theme.Highlight(row, width-2)
+		}
+		lines = append(lines, " "+row)
+	}
+	return strings.Join(lines, "\n")
+}

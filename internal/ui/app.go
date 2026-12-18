@@ -1,0 +1,361 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/yesoreyeram/lazygh/internal/auth"
+	"github.com/yesoreyeram/lazygh/internal/ui/theme"
+)
+
+type screenID int
+
+const (
+	screenInbox screenID = iota
+	screenPRs
+	screenReview
+)
+
+const (
+	minWidth  = 60
+	minHeight = 15
+)
+
+var globalHints = []theme.Hint{{Key: ":", Desc: "command"}, {Key: "?", Desc: "help"}, {Key: "q", Desc: "quit"}}
+
+// App is the root model: header, the active screen, footer, command bar and help overlay.
+type App struct {
+	deps    Deps
+	version string
+	width   int
+	height  int
+	login   string
+
+	screen    screenID
+	back      screenID
+	inbox     inboxModel
+	prs       prsModel
+	review    reviewModel
+	hasReview bool
+
+	commandMode bool
+	command     textinput.Model
+	showHelp    bool
+	status      string
+	statusErr   bool
+}
+
+// New builds the app. Call Init through tea.NewProgram.
+func New(deps Deps, version string) App {
+	cmd := textinput.New()
+	cmd.Prompt = ":"
+	cmd.Placeholder = "inbox, prs, quit"
+	cmd.CharLimit = 64
+	return App{
+		deps:    deps,
+		version: version,
+		width:   100,
+		height:  30,
+		inbox:   newInbox(deps),
+		prs:     newPRs(deps),
+		command: cmd,
+	}
+}
+
+func (a App) Init() tea.Cmd {
+	return tea.Batch(a.loadViewer(), a.inbox.load())
+}
+
+func (a App) loadViewer() tea.Cmd {
+	deps := a.deps
+	return func() tea.Msg {
+		ctx, cancel := deps.ctx()
+		defer cancel()
+		v, err := deps.Client.Viewer(ctx)
+		return viewerLoadedMsg{viewer: v, err: err}
+	}
+}
+
+func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		a.width, a.height = msg.Width, msg.Height
+		return a, nil
+	case viewerLoadedMsg:
+		return a.handleViewer(msg)
+	case statusMsg:
+		a.status, a.statusErr = msg.text, msg.isErr
+		return a, nil
+	case inboxLoadedMsg, threadActionMsg:
+		var cmd tea.Cmd
+		a.inbox, cmd = a.inbox.Update(msg)
+		return a, cmd
+	case prsLoadedMsg:
+		var cmd tea.Cmd
+		a.prs, cmd = a.prs.Update(msg)
+		return a, cmd
+	case openReviewMsg:
+		a.review = newReview(a.deps, msg.repo, msg.number)
+		a.hasReview, a.back, a.screen = true, a.screen, screenReview
+		a.status = ""
+		return a, a.review.load()
+	case closeReviewMsg:
+		return a.closeReview(msg.refresh)
+	case tea.KeyPressMsg:
+		return a.handleKey(msg)
+	}
+	if a.hasReview {
+		// prLoadedMsg, reviewSubmittedMsg and text-field blink messages.
+		var cmd tea.Cmd
+		a.review, cmd = a.review.Update(msg)
+		return a, cmd
+	}
+	return a, nil
+}
+
+func (a App) handleViewer(msg viewerLoadedMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		a.status, a.statusErr = "Sign-in check failed: "+msg.err.Error(), true
+		return a, nil
+	}
+	a.login = msg.viewer.Login
+	if missing := auth.MissingScopes(a.deps.Client.Scopes()); len(missing) > 0 {
+		a.status = fmt.Sprintf("Token is missing scopes: %s. Run gh auth refresh -s %s",
+			strings.Join(missing, ", "), strings.Join(missing, ","))
+		a.statusErr = true
+	}
+	return a, nil
+}
+
+func (a App) closeReview(refresh bool) (tea.Model, tea.Cmd) {
+	a.hasReview = false
+	a.screen = a.back
+	if !refresh {
+		return a, nil
+	}
+	return a, tea.Batch(a.inbox.load(), a.prs.load(a.prs.query))
+}
+
+func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	if key == "ctrl+c" {
+		return a, tea.Quit
+	}
+	if a.commandMode {
+		return a.updateCommand(msg)
+	}
+	if a.screen == screenReview && a.review.CapturesInput() {
+		var cmd tea.Cmd
+		a.review, cmd = a.review.Update(msg)
+		return a, cmd
+	}
+	if a.showHelp {
+		if key == "esc" || key == "?" || key == "q" {
+			a.showHelp = false
+		}
+		return a, nil
+	}
+	switch key {
+	case ":":
+		a.commandMode = true
+		a.command.Reset()
+		return a, a.command.Focus()
+	case "?":
+		a.showHelp = true
+		return a, nil
+	case "q":
+		if a.screen != screenReview {
+			return a, tea.Quit
+		}
+	}
+	var cmd tea.Cmd
+	switch a.screen {
+	case screenInbox:
+		a.inbox, cmd = a.inbox.Update(msg)
+	case screenPRs:
+		a.prs, cmd = a.prs.Update(msg)
+	case screenReview:
+		a.review, cmd = a.review.Update(msg)
+	}
+	return a, cmd
+}
+
+func (a App) updateCommand(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		a.commandMode = false
+		a.command.Blur()
+		return a, nil
+	case "enter":
+		a.commandMode = false
+		a.command.Blur()
+		return a.runCommand(a.command.Value())
+	}
+	var cmd tea.Cmd
+	a.command, cmd = a.command.Update(msg)
+	return a, cmd
+}
+
+func (a App) runCommand(input string) (tea.Model, tea.Cmd) {
+	name := strings.ToLower(strings.TrimSpace(input))
+	switch name {
+	case "q", "quit", "q!", "exit":
+		return a, tea.Quit
+	case "help", "h":
+		a.showHelp = true
+		return a, nil
+	case "":
+		return a, nil
+	}
+	target, ok := map[string]screenID{
+		"inbox": screenInbox, "notifications": screenInbox, "notif": screenInbox, "n": screenInbox,
+		"prs": screenPRs, "pr": screenPRs, "pulls": screenPRs, "p": screenPRs,
+	}[name]
+	if !ok {
+		a.status, a.statusErr = fmt.Sprintf("unknown command %q; try inbox, prs or quit", theme.Sanitize(name)), true
+		return a, nil
+	}
+	if a.screen == screenReview && a.review.draft.Len() > 0 {
+		a.status, a.statusErr = "submit (S) or discard (esc) your pending comments first", true
+		return a, nil
+	}
+	a.hasReview = false
+	a.screen = target
+	a.status = ""
+	if target == screenPRs {
+		return a, a.prs.ensureLoaded()
+	}
+	return a, nil
+}
+
+// ---------- view ----------
+
+func (a App) View() tea.View {
+	v := tea.NewView(a.render())
+	v.AltScreen = true
+	v.WindowTitle = "lazygh"
+	return v
+}
+
+func (a App) render() string {
+	if a.width < minWidth || a.height < minHeight {
+		return fmt.Sprintf("Terminal too small: %d×%d (need %d×%d)", a.width, a.height, minWidth, minHeight)
+	}
+	bodyHeight := a.height - 3
+	body := a.screenView(bodyHeight)
+	if a.showHelp {
+		body = a.helpView(bodyHeight)
+	}
+	return strings.Join([]string{a.headerLine(), a.hintsLine(), body, a.footerLine()}, "\n")
+}
+
+func (a App) screenView(height int) string {
+	switch a.screen {
+	case screenPRs:
+		return a.prs.View(a.width, height)
+	case screenReview:
+		return a.review.View(a.width, height)
+	default:
+		return a.inbox.View(a.width, height)
+	}
+}
+
+func (a App) currentHints() []theme.Hint {
+	switch a.screen {
+	case screenPRs:
+		return a.prs.Hints()
+	case screenReview:
+		return a.review.Hints()
+	default:
+		return a.inbox.Hints()
+	}
+}
+
+func (a App) headerLine() string {
+	left := theme.Logo.Render("lazy") + theme.Accent.Bold(true).Render("gh") + "  " +
+		theme.Muted.Render("ctx ") + theme.Info.Render(theme.Sanitize(a.deps.Host))
+	if a.login != "" {
+		left += theme.Muted.Render(" · ") + theme.Text.Render(theme.Sanitize(a.login))
+	}
+	right := theme.Muted.Render(a.version)
+	if rl := a.deps.Client.RateLimit(); rl.Known {
+		quota := theme.Good
+		if rl.Limit > 0 && rl.Remaining*10 < rl.Limit {
+			quota = theme.Bad
+		}
+		right = theme.Muted.Render("API ") + quota.Render(fmt.Sprintf("%d/%d", rl.Remaining, rl.Limit)) + "  " + right
+	}
+	return spread(left, right, a.width)
+}
+
+func (a App) hintsLine() string {
+	hints := append(append([]theme.Hint{}, a.currentHints()...), globalHints...)
+	return " " + theme.Hints(hints, a.width-1)
+}
+
+func (a App) footerLine() string {
+	mode, style := "NORMAL", theme.Logo
+	if a.screen == screenReview {
+		mode, style = a.review.Mode(), theme.Key
+	}
+	if a.commandMode {
+		mode, style = "COMMAND", theme.Accent
+	}
+	left := theme.Badge(mode, style) + " "
+	if a.commandMode {
+		return left + a.command.View()
+	}
+	left += theme.Muted.Render(a.breadcrumb())
+	right := ""
+	if a.status != "" {
+		if a.statusErr {
+			right = theme.Bad.Render("✗ " + theme.Sanitize(a.status))
+		} else {
+			right = theme.Good.Render("✓ ") + theme.Text.Render(theme.Sanitize(a.status))
+		}
+	}
+	return spread(left, right, a.width)
+}
+
+func (a App) breadcrumb() string {
+	switch a.screen {
+	case screenPRs:
+		return "<prs>"
+	case screenReview:
+		parent := "<inbox>"
+		if a.back == screenPRs {
+			parent = "<prs>"
+		}
+		return parent + " › " + a.review.Title()
+	default:
+		return "<inbox>"
+	}
+}
+
+func (a App) helpView(height int) string {
+	lines := []string{" " + theme.Bold.Render("This screen"), ""}
+	for _, h := range a.currentHints() {
+		lines = append(lines, "   "+theme.Pad(theme.Key.Render(h.Key), 10)+theme.Text.Render(h.Desc))
+	}
+	lines = append(lines, "", " "+theme.Bold.Render("Everywhere"), "")
+	for _, h := range []theme.Hint{
+		{Key: ":inbox", Desc: "notifications"}, {Key: ":prs", Desc: "pull requests"}, {Key: "j/k ↑/↓", Desc: "move"}, {Key: "g/G", Desc: "top/bottom"},
+		{Key: "ctrl+d/u", Desc: "half page"}, {Key: "esc", Desc: "back"}, {Key: "?", Desc: "close help"}, {Key: "q", Desc: "quit"}, {Key: "ctrl+c", Desc: "exit"},
+	} {
+		lines = append(lines, "   "+theme.Pad(theme.Key.Render(h.Key), 10)+theme.Text.Render(h.Desc))
+	}
+	return theme.Panel("Help", strings.Join(lines, "\n"), a.width, height, true)
+}
+
+// spread places left and right on one line of the given width.
+func spread(left, right string, width int) string {
+	gap := width - ansi.StringWidth(left) - ansi.StringWidth(right)
+	if gap < 1 {
+		return theme.Truncate(left+" "+right, width)
+	}
+	return left + strings.Repeat(" ", gap) + right
+}

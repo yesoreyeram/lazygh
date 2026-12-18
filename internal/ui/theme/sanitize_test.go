@@ -1,0 +1,60 @@
+package theme
+
+import (
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+func TestSanitize(t *testing.T) {
+	tests := []struct {
+		name, in, want string
+	}{
+		{"plain", "Fix panel render", "Fix panel render"},
+		{"csi colour", "\x1b[31mred\x1b[0m", "red"},
+		{"cursor movement", "a\x1b[2J\x1b[Hb", "ab"},
+		{"osc title bel", "\x1b]0;pwned\x07title", "title"},
+		{"osc 8 hyperlink", "\x1b]8;;https://evil.test\x1b\\click\x1b]8;;\x1b\\", "click"},
+		{"osc 52 clipboard", "\x1b]52;c;cm0gLXJmIH4=\x07x", "x"},
+		{"dcs", "\x1bPq#0;2;0;0;0\x1b\\ok", "ok"},
+		{"two byte reset", "\x1bcok", "ok"},
+		{"c1 csi", "a\u009b31mb", "a31mb"},
+		{"c0 and del", "a\x00b\x08c\x7fd\re", "abcde"},
+		{"tab", "a\tb", "a    b"},
+		{"newline flattened", "a\nb", "a b"},
+		{"invalid utf8", "a\xffb", "a\uFFFDb"},
+		{"trailing esc", "abc\x1b", "abc"},
+		{"unterminated csi", "abc\x1b[12;", "abc"},
+		{"unicode kept", "✓ héllo 世界", "✓ héllo 世界"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Sanitize(tt.in); got != tt.want {
+				t.Errorf("Sanitize(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+	if got := SanitizeLines("a\nb\x1b[1m"); got != "a\nb" {
+		t.Errorf("SanitizeLines = %q", got)
+	}
+}
+
+func FuzzSanitize(f *testing.F) {
+	for _, s := range []string{"\x1b[31mx", "\x1b]8;;u\x07y", "\u009b", "a\tb\n", "\xff\xfe"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		out := Sanitize(in)
+		if !utf8.ValidString(out) {
+			t.Fatalf("invalid UTF-8 out of %q", in)
+		}
+		for _, r := range out {
+			if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+				t.Fatalf("control rune %U survived in %q", r, out)
+			}
+		}
+		if strings.ContainsRune(out, 0x1b) {
+			t.Fatalf("ESC survived in %q", out)
+		}
+	})
+}

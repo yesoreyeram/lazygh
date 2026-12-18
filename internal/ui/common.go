@@ -1,0 +1,220 @@
+// Package ui contains lazygh's Bubble Tea models. Update functions never do I/O: network calls
+// run in tea.Cmds that return the typed messages defined here.
+package ui
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/yesoreyeram/lazygh/internal/github"
+	"github.com/yesoreyeram/lazygh/internal/ui/theme"
+)
+
+// Deps are the app's injected dependencies.
+type Deps struct {
+	Client github.Client
+	Host   string // web and API host, e.g. github.com or ghe.example.com
+	// OpenURL opens a URL in the browser. Only URLs built by lazygh from Host are passed in.
+	OpenURL func(url string) error
+	// Now is the clock (time.Now in production).
+	Now func() time.Time
+	// RequestTimeout bounds every API call started by the UI.
+	RequestTimeout time.Duration
+}
+
+func (d Deps) ctx() (context.Context, context.CancelFunc) {
+	timeout := d.RequestTimeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	return context.WithTimeout(context.Background(), timeout)
+}
+
+func (d Deps) now() time.Time {
+	if d.Now == nil {
+		return time.Now()
+	}
+	return d.Now()
+}
+
+// webURL builds a browser URL on the configured host. Paths come from parsed, trusted parts.
+func (d Deps) webURL(repo github.Repo, kind string, number int) string {
+	base := fmt.Sprintf("https://%s/%s/%s", d.Host, repo.Owner, repo.Name)
+	if number <= 0 {
+		return base
+	}
+	return fmt.Sprintf("%s/%s/%d", base, kind, number)
+}
+
+// openURLCmd opens url without blocking Update.
+func (d Deps) openURLCmd(url string) tea.Cmd {
+	return func() tea.Msg {
+		if d.OpenURL == nil {
+			return statusMsg{text: "no browser configured", isErr: true}
+		}
+		if err := d.OpenURL(url); err != nil {
+			return statusMsg{text: fmt.Sprintf("open browser: %v", err), isErr: true}
+		}
+		return statusMsg{text: "opened in browser"}
+	}
+}
+
+// ---------- messages ----------
+
+type viewerLoadedMsg struct {
+	viewer github.Viewer
+	err    error
+}
+
+type inboxLoadedMsg struct {
+	items []github.Notification
+	err   error
+}
+
+type threadActionMsg struct {
+	id   string
+	done bool // true: marked done, false: marked read
+	err  error
+}
+
+type prsLoadedMsg struct {
+	query github.PRQuery
+	items []github.PullRequest
+	err   error
+}
+
+type prLoadedMsg struct {
+	repo   github.Repo
+	number int
+	detail github.PullRequestDetail
+	files  []github.ChangedFile
+	err    error
+}
+
+type reviewSubmittedMsg struct {
+	event    github.ReviewEvent
+	comments int
+	err      error
+}
+
+// openReviewMsg asks the app to open the diff review for a pull request.
+type openReviewMsg struct {
+	repo   github.Repo
+	number int
+}
+
+// closeReviewMsg asks the app to leave the review screen; refresh reloads the lists.
+type closeReviewMsg struct {
+	refresh bool
+}
+
+type statusMsg struct {
+	text  string
+	isErr bool
+}
+
+func errStatus(err error) tea.Cmd {
+	return func() tea.Msg { return statusMsg{text: err.Error(), isErr: true} }
+}
+
+func infoStatus(text string) tea.Cmd {
+	return func() tea.Msg { return statusMsg{text: text} }
+}
+
+// ---------- shared helpers ----------
+
+// listCursor tracks a selection and scroll offset in a list of n items.
+type listCursor struct {
+	pos, offset int
+}
+
+// handleKey moves the cursor for navigation keys and reports whether the key was used.
+func (c *listCursor) handleKey(key string, n, page int) bool {
+	switch key {
+	case "j", "down":
+		c.pos++
+	case "k", "up":
+		c.pos--
+	case "g", "home":
+		c.pos = 0
+	case "G", "end":
+		c.pos = n - 1
+	case "ctrl+d", "pgdown":
+		c.pos += max(page/2, 1)
+	case "ctrl+u", "pgup":
+		c.pos -= max(page/2, 1)
+	default:
+		return false
+	}
+	c.clamp(n)
+	return true
+}
+
+func (c *listCursor) clamp(n int) {
+	c.pos = max(0, min(c.pos, n-1))
+}
+
+// window returns the first visible index so that pos stays within height rows.
+func (c *listCursor) window(height int) int {
+	if height <= 0 {
+		return 0
+	}
+	if c.pos < c.offset {
+		c.offset = c.pos
+	}
+	if c.pos >= c.offset+height {
+		c.offset = c.pos - height + 1
+	}
+	c.offset = max(0, c.offset)
+	return c.offset
+}
+
+// relTime renders a compact age such as "5m", "2h", "3d".
+func relTime(now, t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	d := now.Sub(t)
+	switch {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	case d < 30*24*time.Hour:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	default:
+		return t.Format("Jan 2")
+	}
+}
+
+// columns lays cells out with fixed widths; the column with width 0 takes the remaining space.
+func columns(total int, cells []string, widths []int) string {
+	fixed, flex := 0, -1
+	for i, w := range widths {
+		if w == 0 {
+			flex = i
+			continue
+		}
+		fixed += w + 1
+	}
+	parts := make([]string, len(cells))
+	for i, cell := range cells {
+		w := widths[i]
+		if i == flex {
+			w = max(total-fixed-1, 1)
+		}
+		parts[i] = theme.Pad(cell, w)
+	}
+	return strings.Join(parts, " ")
+}
+
+// emptyState centres a muted message, used for loading, errors and empty lists.
+func emptyState(text string) string {
+	return "\n  " + theme.Muted.Render(text)
+}
