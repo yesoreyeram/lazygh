@@ -3,7 +3,7 @@
 ```
 cmd/lazygh            flags → auth.Resolve → github.NewREST → ui.New → tea.Program
    │
-internal/ui           Bubble Tea models (app shell, inbox, prs, review, submit, help)
+internal/ui           Bubble Tea models (app shell, inbox, prs, review, submit, runs, help)
    │  tea.Cmd → typed messages; Update never does I/O
 internal/review       pending review: draft comments keyed by file/line/side, verdict, body
 internal/diff         unified patch → rows with old/new line numbers and commentable side

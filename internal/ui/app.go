@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/yesoreyeram/lazygh/internal/auth"
+	"github.com/yesoreyeram/lazygh/internal/github"
 	"github.com/yesoreyeram/lazygh/internal/ui/theme"
 )
 
@@ -18,6 +20,7 @@ const (
 	screenInbox screenID = iota
 	screenPRs
 	screenReview
+	screenRuns
 )
 
 const (
@@ -41,6 +44,8 @@ type App struct {
 	prs       prsModel
 	review    reviewModel
 	hasReview bool
+	runs      runsModel
+	runsBack  screenID
 
 	commandMode bool
 	command     textinput.Model
@@ -53,8 +58,8 @@ type App struct {
 func New(deps Deps, version string) App {
 	cmd := textinput.New()
 	cmd.Prompt = ":"
-	cmd.Placeholder = "inbox, prs, quit"
-	cmd.CharLimit = 64
+	cmd.Placeholder = "inbox, prs, runs [owner/repo], quit"
+	cmd.CharLimit = 160
 	return App{
 		deps:    deps,
 		version: version,
@@ -97,6 +102,10 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case prsLoadedMsg:
 		var cmd tea.Cmd
 		a.prs, cmd = a.prs.Update(msg)
+		return a, cmd
+	case runsLoadedMsg:
+		var cmd tea.Cmd
+		a.runs, cmd = a.runs.Update(msg)
 		return a, cmd
 	case openReviewMsg:
 		a.review = newReview(a.deps, msg.repo, msg.number)
@@ -170,8 +179,17 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		a.showHelp = true
 		return a, nil
 	case "q":
-		if a.screen != screenReview {
-			return a, tea.Quit
+		if a.screen == screenReview {
+			break
+		}
+		if a.pendingDraft() {
+			a.status, a.statusErr = "submit (S) or discard (esc) your pending comments first", true
+			return a, nil
+		}
+		return a, tea.Quit
+	case "esc":
+		if a.screen == screenRuns {
+			return a.leaveRuns(), nil
 		}
 	}
 	var cmd tea.Cmd
@@ -182,8 +200,24 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		a.prs, cmd = a.prs.Update(msg)
 	case screenReview:
 		a.review, cmd = a.review.Update(msg)
+	case screenRuns:
+		a.runs, cmd = a.runs.Update(msg)
 	}
 	return a, cmd
+}
+
+// pendingDraft reports whether an open review holds comments that leaving it would lose.
+func (a App) pendingDraft() bool {
+	return a.hasReview && a.review.draft.Len() > 0
+}
+
+// leaveRuns returns to the screen the runs list was opened from.
+func (a App) leaveRuns() App {
+	a.screen = a.runsBack
+	if a.screen == screenReview && !a.hasReview {
+		a.screen = screenInbox
+	}
+	return a
 }
 
 func (a App) updateCommand(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -203,7 +237,8 @@ func (a App) updateCommand(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (a App) runCommand(input string) (tea.Model, tea.Cmd) {
-	name := strings.ToLower(strings.TrimSpace(input))
+	name, arg, _ := strings.Cut(strings.TrimSpace(input), " ")
+	name, arg = strings.ToLower(name), strings.TrimSpace(arg)
 	switch name {
 	case "q", "quit", "q!", "exit":
 		return a, tea.Quit
@@ -212,16 +247,18 @@ func (a App) runCommand(input string) (tea.Model, tea.Cmd) {
 		return a, nil
 	case "":
 		return a, nil
+	case "runs", "actions":
+		return a.openRuns(arg)
 	}
 	target, ok := map[string]screenID{
 		"inbox": screenInbox, "notifications": screenInbox, "notif": screenInbox, "n": screenInbox,
 		"prs": screenPRs, "pr": screenPRs, "pulls": screenPRs, "p": screenPRs,
 	}[name]
 	if !ok {
-		a.status, a.statusErr = fmt.Sprintf("unknown command %q; try inbox, prs or quit", theme.Sanitize(name)), true
+		a.status, a.statusErr = fmt.Sprintf("unknown command %q; try inbox, prs, runs or quit", theme.Sanitize(name)), true
 		return a, nil
 	}
-	if a.screen == screenReview && a.review.draft.Len() > 0 {
+	if a.pendingDraft() {
 		a.status, a.statusErr = "submit (S) or discard (esc) your pending comments first", true
 		return a, nil
 	}
@@ -232,6 +269,52 @@ func (a App) runCommand(input string) (tea.Model, tea.Cmd) {
 		return a, a.prs.ensureLoaded()
 	}
 	return a, nil
+}
+
+// openRuns shows workflow runs (ACT-FR-01) for "owner/repo", or, without an argument, for the
+// selection of the current screen: a pull request's head commit, or a notification's repository.
+// The review stays open underneath so esc returns to it with its draft.
+func (a App) openRuns(arg string) (tea.Model, tea.Cmd) {
+	target, err := a.runsTargetFor(arg)
+	if err != nil {
+		a.status, a.statusErr = err.Error(), true
+		return a, nil
+	}
+	if a.screen != screenRuns {
+		a.runsBack = a.screen
+	}
+	a.runs = newRuns(a.deps, target)
+	a.screen = screenRuns
+	a.status = ""
+	return a, a.runs.load()
+}
+
+func (a App) runsTargetFor(arg string) (runsTarget, error) {
+	if arg != "" {
+		repo, err := github.ParseRepo(arg)
+		if err != nil {
+			return runsTarget{}, fmt.Errorf("invalid repository %q; use :runs owner/repo", theme.Sanitize(arg))
+		}
+		return runsTarget{repo: repo}, nil
+	}
+	switch a.screen {
+	case screenInbox:
+		if n, ok := a.inbox.selected(); ok {
+			if n.IsPullRequest() {
+				return runsTarget{repo: n.Repo, pr: n.Number}, nil
+			}
+			return runsTarget{repo: n.Repo}, nil
+		}
+	case screenPRs:
+		if pr, ok := a.prs.selected(); ok {
+			return runsTarget{repo: pr.Repo, pr: pr.Number}, nil
+		}
+	case screenReview:
+		return runsTarget{repo: a.review.repo, pr: a.review.number, headSHA: a.review.detail.HeadSHA}, nil
+	case screenRuns:
+		return runsTarget{repo: a.runs.target.repo, pr: a.runs.target.pr}, nil
+	}
+	return runsTarget{}, errors.New("nothing selected; use :runs owner/repo")
 }
 
 // ---------- view ----------
@@ -261,6 +344,8 @@ func (a App) screenView(height int) string {
 		return a.prs.View(a.width, height)
 	case screenReview:
 		return a.review.View(a.width, height)
+	case screenRuns:
+		return a.runs.View(a.width, height)
 	default:
 		return a.inbox.View(a.width, height)
 	}
@@ -272,6 +357,8 @@ func (a App) currentHints() []theme.Hint {
 		return a.prs.Hints()
 	case screenReview:
 		return a.review.Hints()
+	case screenRuns:
+		return a.runs.Hints()
 	default:
 		return a.inbox.Hints()
 	}
@@ -327,7 +414,15 @@ func (a App) footerLine() string {
 }
 
 func (a App) breadcrumb() string {
-	switch a.screen {
+	if a.screen == screenRuns {
+		parent := a.crumbFor(a.runsBack)
+		return parent + " › <runs> " + theme.Sanitize(a.runs.target.String())
+	}
+	return a.crumbFor(a.screen)
+}
+
+func (a App) crumbFor(screen screenID) string {
+	switch screen {
 	case screenPRs:
 		return "<prs>"
 	case screenReview:
@@ -348,7 +443,7 @@ func (a App) helpView(height int) string {
 	}
 	lines = append(lines, "", " "+theme.Bold.Render("Everywhere"), "")
 	for _, h := range []theme.Hint{
-		{Key: ":inbox", Desc: "notifications"}, {Key: ":prs", Desc: "pull requests"}, {Key: "j/k ↑/↓", Desc: "move"}, {Key: "g/G", Desc: "top/bottom"},
+		{Key: ":inbox", Desc: "notifications"}, {Key: ":prs", Desc: "pull requests"}, {Key: ":runs", Desc: "workflow runs of the selection or owner/repo"}, {Key: "j/k ↑/↓", Desc: "move"}, {Key: "g/G", Desc: "top/bottom"},
 		{Key: "ctrl+d/u", Desc: "half page"}, {Key: "esc", Desc: "back"}, {Key: "?", Desc: "close help"}, {Key: "q", Desc: "quit"}, {Key: "ctrl+c", Desc: "exit"},
 	} {
 		lines = append(lines, "   "+theme.Pad(theme.Key.Render(h.Key), 10)+theme.Text.Render(h.Desc))

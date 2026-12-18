@@ -20,6 +20,7 @@ comments) in the user's terminal. Security requirements take priority over featu
 | SEC-FR-03  | The API host comes only from flags, env or gh config; URLs in payloads are display-only.      | P0       | Done   |
 | SEC-FR-04  | Rendered patches are capped (lines per file) to bound memory and render time.                 | P0       | Done   |
 | SEC-FR-05  | Missing scopes degrade features with a clear message instead of failing (AUTH-FR-04).         | P0       | Done   |
+| SEC-FR-06  | Repository names typed by the user or read from payloads are validated (`owner/name`, GitHub name characters, no `.`/`..`) before they reach an API path. | P0 | Done |
 
 ## Non-functional requirements
 

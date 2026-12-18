@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows
 - A token without a needed scope no longer breaks a screen: the inbox, PR lists and review say
   which scope is missing and the `gh auth refresh -s …` command to add it, a refused review keeps
   its draft, and the PR list notes when only public repositories can be shown (SEC-FR-05).
+- `:runs` lists GitHub Actions workflow runs for the selected pull request's head commit, the
+  selected notification's repository, or `:runs owner/repo`, with state shown as glyph and word
+  (ACT-FR-01).
 - Repo standards: mise tasks, golangci-lint, CI, CodeQL, Dependabot, agent instructions,
   requirement docs.
 

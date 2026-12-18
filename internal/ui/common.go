@@ -51,6 +51,11 @@ func (d Deps) webURL(repo github.Repo, kind string, number int) string {
 	return fmt.Sprintf("%s/%s/%d", base, kind, number)
 }
 
+// runURL is the browser URL of a workflow run on the configured host.
+func (d Deps) runURL(repo github.Repo, runID int64) string {
+	return fmt.Sprintf("%s/actions/runs/%d", d.webURL(repo, "", 0), runID)
+}
+
 // openURLCmd opens url without blocking Update.
 func (d Deps) openURLCmd(url string) tea.Cmd {
 	return func() tea.Msg {
@@ -100,6 +105,12 @@ type reviewSubmittedMsg struct {
 	event    github.ReviewEvent
 	comments int
 	err      error
+}
+
+type runsLoadedMsg struct {
+	target runsTarget // with the head SHA resolved for pull requests
+	items  []github.WorkflowRun
+	err    error
 }
 
 // openReviewMsg asks the app to open the diff review for a pull request.

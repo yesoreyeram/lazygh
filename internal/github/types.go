@@ -19,13 +19,30 @@ func (r Repo) String() string {
 	return r.Owner + "/" + r.Name
 }
 
-// ParseRepo parses "owner/name".
+// ParseRepo parses "owner/name". Both parts must be valid GitHub names (letters, digits, '-',
+// '_' and '.', but not "." or ".."), so a parsed Repo is always safe to put in an API path.
 func ParseRepo(s string) (Repo, error) {
 	owner, name, ok := strings.Cut(s, "/")
-	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+	if !ok || !validRepoPart(owner) || !validRepoPart(name) {
 		return Repo{}, fmt.Errorf("invalid repository %q, want owner/name", s)
 	}
 	return Repo{Owner: owner, Name: name}, nil
+}
+
+// maxRepoPartLen bounds owner and repository names (GitHub allows 39 and 100 characters).
+const maxRepoPartLen = 100
+
+func validRepoPart(s string) bool {
+	if s == "" || s == "." || s == ".." || len(s) > maxRepoPartLen {
+		return false
+	}
+	for _, r := range s {
+		ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // Notification is one inbox thread.
@@ -119,6 +136,58 @@ type RateLimit struct {
 	Known     bool
 }
 
+// RunStatus is where a workflow run is in its lifecycle.
+type RunStatus string
+
+const (
+	RunQueued     RunStatus = "queued"
+	RunInProgress RunStatus = "in_progress"
+	RunCompleted  RunStatus = "completed"
+	// RunWaiting, RunPending and RunRequested are queued variants (environments, concurrency).
+	RunWaiting   RunStatus = "waiting"
+	RunPending   RunStatus = "pending"
+	RunRequested RunStatus = "requested"
+)
+
+// RunConclusion is the result of a completed workflow run.
+type RunConclusion string
+
+const (
+	ConclusionSuccess        RunConclusion = "success"
+	ConclusionFailure        RunConclusion = "failure"
+	ConclusionCancelled      RunConclusion = "cancelled"
+	ConclusionSkipped        RunConclusion = "skipped"
+	ConclusionNeutral        RunConclusion = "neutral"
+	ConclusionTimedOut       RunConclusion = "timed_out"
+	ConclusionActionRequired RunConclusion = "action_required"
+	ConclusionStartupFailure RunConclusion = "startup_failure"
+	ConclusionStale          RunConclusion = "stale"
+)
+
+// WorkflowRun is one GitHub Actions run as shown in the runs list.
+type WorkflowRun struct {
+	ID         int64
+	Repo       Repo
+	Workflow   string // workflow name, e.g. "CI"
+	Title      string // display_title: commit message or PR title
+	Branch     string
+	Event      string // push, pull_request, schedule, ...
+	Status     RunStatus
+	Conclusion RunConclusion // empty until the run completes
+	HeadSHA    string
+	Number     int // run_number within the workflow
+	Attempt    int
+	Actor      string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+// RunFilter narrows a repository's workflow runs. HeadSHA selects the runs of one commit,
+// such as a pull request's head.
+type RunFilter struct {
+	HeadSHA string
+}
+
 // PRQuery selects a pull request list.
 type PRQuery int
 
@@ -137,6 +206,7 @@ type Client interface {
 	PullRequest(ctx context.Context, repo Repo, number int) (PullRequestDetail, error)
 	PullRequestFiles(ctx context.Context, repo Repo, number int) ([]ChangedFile, error)
 	SubmitReview(ctx context.Context, repo Repo, number int, review ReviewSubmission) error
+	WorkflowRuns(ctx context.Context, repo Repo, filter RunFilter) ([]WorkflowRun, error)
 	// Scopes are the OAuth scopes reported by the last response (empty for fine-grained tokens).
 	Scopes() []string
 	RateLimit() RateLimit

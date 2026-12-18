@@ -60,6 +60,7 @@ description = "Short fuzz runs for the parsers and the sanitizer (FUZZTIME per t
 run = [
   "go test -run='^$' -fuzz=FuzzParsePatch -fuzztime=${FUZZTIME:-30s} ./internal/diff",
   "go test -run='^$' -fuzz=FuzzAcceptedScopes -fuzztime=${FUZZTIME:-30s} ./internal/github",
+  "go test -run='^$' -fuzz=FuzzParseRepo -fuzztime=${FUZZTIME:-30s} ./internal/github",
   "go test -run='^$' -fuzz=FuzzSanitize -fuzztime=${FUZZTIME:-30s} ./internal/ui/theme",
 ]
 

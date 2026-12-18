@@ -87,10 +87,10 @@ func (m prsModel) handleKey(key string) (prsModel, tea.Cmd) {
 	case "R":
 		return m, m.load(m.query)
 	}
-	if len(l.items) == 0 {
+	pr, ok := m.selected()
+	if !ok {
 		return m, nil
 	}
-	pr := l.items[l.cursor.pos]
 	switch key {
 	case "enter":
 		return m, func() tea.Msg { return openReviewMsg{repo: pr.Repo, number: pr.Number} }
@@ -98,6 +98,15 @@ func (m prsModel) handleKey(key string) (prsModel, tea.Cmd) {
 		return m, m.deps.openURLCmd(m.deps.webURL(pr.Repo, "pull", pr.Number))
 	}
 	return m, nil
+}
+
+// selected returns the pull request under the cursor in the current list.
+func (m prsModel) selected() (github.PullRequest, bool) {
+	l := m.lists[m.query]
+	if len(l.items) == 0 {
+		return github.PullRequest{}, false
+	}
+	return l.items[l.cursor.pos], true
 }
 
 func (m prsModel) Title() string {

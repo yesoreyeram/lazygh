@@ -98,6 +98,7 @@ func TestEveryMethodClassifiesScopeErrors(t *testing.T) {
 		"PullRequest":      func() error { _, err := c.PullRequest(ctx, repo, 1); return err },
 		"PullRequestFiles": func() error { _, err := c.PullRequestFiles(ctx, repo, 1); return err },
 		"SubmitReview":     func() error { return c.SubmitReview(ctx, repo, 1, ReviewSubmission{Event: EventComment}) },
+		"WorkflowRuns":     func() error { _, err := c.WorkflowRuns(ctx, repo, RunFilter{}); return err },
 	}
 	for name, call := range calls {
 		var scopeErr *ScopeError

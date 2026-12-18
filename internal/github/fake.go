@@ -15,6 +15,7 @@ type Fake struct {
 	Authored      []PullRequest
 	Details       map[int]PullRequestDetail
 	Files         map[int][]ChangedFile
+	Runs          []WorkflowRun // WorkflowRuns returns those of the requested repo and head
 	GrantedScopes []string
 	Rate          RateLimit
 	Err           error // returned by every call when set
@@ -79,6 +80,20 @@ func (f *Fake) SubmitReview(_ context.Context, _ Repo, _ int, r ReviewSubmission
 	defer f.mu.Unlock()
 	f.Submitted = append(f.Submitted, r)
 	return nil
+}
+
+func (f *Fake) WorkflowRuns(_ context.Context, repo Repo, filter RunFilter) ([]WorkflowRun, error) {
+	call := "WorkflowRuns " + repo.String()
+	if filter.HeadSHA != "" {
+		call += "@" + filter.HeadSHA
+	}
+	var out []WorkflowRun
+	for _, r := range f.Runs {
+		if r.Repo == repo && (filter.HeadSHA == "" || r.HeadSHA == filter.HeadSHA) {
+			out = append(out, r)
+		}
+	}
+	return out, f.record(call)
 }
 
 func (f *Fake) Scopes() []string     { return f.GrantedScopes }

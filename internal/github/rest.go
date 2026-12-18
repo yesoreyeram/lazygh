@@ -257,7 +257,7 @@ func (c *REST) SubmitReview(ctx context.Context, repo Repo, number int, review R
 }
 
 func pullPath(repo Repo, number int) string {
-	return fmt.Sprintf("repos/%s/%s/pulls/%d", url.PathEscape(repo.Owner), url.PathEscape(repo.Name), number)
+	return fmt.Sprintf("%s/pulls/%d", repoPath(repo), number)
 }
 
 // trailingNumber returns the number at the end of an API URL such as

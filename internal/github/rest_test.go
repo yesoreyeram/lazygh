@@ -259,7 +259,84 @@ func TestHelpers(t *testing.T) {
 	if _, err := repoFromAPIURL("https://example.com/nothing"); err == nil {
 		t.Error("repoFromAPIURL accepted a URL without /repos/")
 	}
-	if _, err := ParseRepo("a/b/c"); err == nil {
-		t.Error("ParseRepo accepted a/b/c")
+}
+
+func TestParseRepo(t *testing.T) {
+	tests := []struct {
+		in   string
+		want Repo
+		ok   bool
+	}{
+		{"cli/go-gh", Repo{"cli", "go-gh"}, true},
+		{"o.k/r_e.p-o", Repo{"o.k", "r_e.p-o"}, true},
+		{"a/b/c", Repo{}, false},
+		{"a/", Repo{}, false},
+		{"/b", Repo{}, false},
+		{"ab", Repo{}, false},
+		{"o/..", Repo{}, false},
+		{"../r", Repo{}, false},
+		{"o/r?x=1", Repo{}, false},
+		{"o/r#1", Repo{}, false},
+		{"o/r b", Repo{}, false},
+		{"o/r\x1b[31m", Repo{}, false},
+		{"o/" + strings.Repeat("r", maxRepoPartLen+1), Repo{}, false},
+	}
+	for _, tt := range tests {
+		got, err := ParseRepo(tt.in)
+		if (err == nil) != tt.ok || got != tt.want {
+			t.Errorf("ParseRepo(%q) = %v, %v; want %v, ok=%v", tt.in, got, err, tt.want, tt.ok)
+		}
+	}
+}
+
+func TestWorkflowRuns(t *testing.T) {
+	runs := `{"total_count":2,"workflow_runs":[
+		{"id":9000000001,"name":"CI","display_title":"Fix parser","head_branch":"mvp","head_sha":"abc123",
+		 "event":"pull_request","status":"completed","conclusion":"failure","run_number":42,"run_attempt":2,
+		 "created_at":"2026-12-18T10:00:00Z","updated_at":"2026-12-18T10:05:00Z","actor":{"login":"octocat"},
+		 "html_url":"https://evil.example/ignored"},
+		{"id":7,"name":"CodeQL","head_branch":"mvp","head_sha":"abc123","event":"push","status":"in_progress","conclusion":null}
+	]}`
+	tests := []struct {
+		name      string
+		filter    RunFilter
+		wantQuery url.Values
+	}{
+		{"repository", RunFilter{}, url.Values{"per_page": {"100"}}},
+		{"head commit", RunFilter{HeadSHA: "abc123"}, url.Values{"per_page": {"100"}, "head_sha": {"abc123"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, fake := newTestClient(t, map[string]string{"GET /repos/o/r/actions/runs": runs})
+			got, err := c.WorkflowRuns(context.Background(), Repo{"o", "r"}, tt.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := fake.last()
+			query, _ := url.ParseQuery(req.Query)
+			if req.Method != http.MethodGet || req.Path != "/repos/o/r/actions/runs" || query.Encode() != tt.wantQuery.Encode() {
+				t.Errorf("request = %s %s?%s", req.Method, req.Path, req.Query)
+			}
+			want := WorkflowRun{
+				ID: 9000000001, Repo: Repo{"o", "r"}, Workflow: "CI", Title: "Fix parser", Branch: "mvp",
+				Event: "pull_request", Status: RunCompleted, Conclusion: ConclusionFailure, HeadSHA: "abc123",
+				Number: 42, Attempt: 2, Actor: "octocat",
+				CreatedAt: time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC), UpdatedAt: time.Date(2026, 12, 18, 10, 5, 0, 0, time.UTC),
+			}
+			if len(got) != 2 || got[0] != want {
+				t.Fatalf("runs = %+v", got)
+			}
+			if got[1].Status != RunInProgress || got[1].Conclusion != "" {
+				t.Errorf("in-progress run = %+v", got[1])
+			}
+		})
+	}
+}
+
+func TestWorkflowRunsWrapsErrors(t *testing.T) {
+	c, _ := newTestClient(t, map[string]string{})
+	_, err := c.WorkflowRuns(context.Background(), Repo{"o", "r"}, RunFilter{})
+	if err == nil || !strings.Contains(err.Error(), "list workflow runs of o/r") {
+		t.Errorf("err = %v", err)
 	}
 }
