@@ -163,22 +163,43 @@ func TestActionsRefreshFailureKeepsList(t *testing.T) {
 	h.assertView("refresh jobs: offline", "Run tests")
 }
 
-func TestSuggestionPrefillIsSanitized(t *testing.T) {
+// TestSuggestionRefusesLinesWithControls covers SEC-FR-12: a line holding an escape sequence
+// can't be prefilled unchanged and safely, so the suggestion is refused with a note instead of
+// silently dropping bytes the reviewer never saw. A clean line is prefilled as is.
+func TestSuggestionRefusesLinesWithControls(t *testing.T) {
 	fake := sampleFake()
-	fake.Files[42][0].Patch = "@@ -1 +1 @@\n-a\n+b \x1b]0;pwned\x07c"
+	fake.Files[42][0].Patch = "@@ -1 +1,2 @@\n-a\n+b \x1b]0;pwned\x07c\n+\tclean"
 	h := newHarness(t, fake)
 	h.key("enter")
-	h.key("j") // the added line
+	h.key("j") // the added line with the escape sequence
 	h.key("s")
-	if raw := h.app.View().Content; strings.Contains(raw, "\x1b]0;") || strings.Contains(raw, "pwned") {
-		t.Error("terminal escape from a patch line reached the suggestion editor")
+	h.assertView("control characters on this line; use c to comment")
+	if raw := h.app.View().Content; strings.Contains(raw, "\x1b]0;") {
+		t.Error("terminal escape from a patch line reached the screen")
 	}
+	h.key("j") // the clean line
+	h.key("s")
 	h.key("ctrl+s")
 	h.key("S")
 	h.typeText("see suggestion") // Comment, preselected with drafts, needs a summary
 	h.key("ctrl+s")
-	if len(fake.Submitted) != 1 || fake.Submitted[0].Comments[0].Body != "```suggestion\nb c\n```" {
+	if len(fake.Submitted) != 1 || len(fake.Submitted[0].Comments) != 1 ||
+		fake.Submitted[0].Comments[0].Body != "```suggestion\n\tclean\n```" {
 		t.Errorf("submitted %+v", fake.Submitted)
+	}
+}
+
+// TestDiffShowsControlStrings covers SEC-FR-12: an OSC string in a patch line is shown with a
+// visible marker, so its payload isn't hidden, and an unterminated one doesn't swallow the rest
+// of the line.
+func TestDiffShowsControlStrings(t *testing.T) {
+	fake := sampleFake()
+	fake.Files[42][0].Patch = "@@ -1 +1,2 @@\n-ok\n+x := 1 \x1b]0;evil()\x07// ok\n+y \x1b]8;;hidden tail"
+	h := newHarness(t, fake)
+	h.key("enter")
+	h.assertView("+x := 1 ␛]0;evil()␇// ok", "+y ␛]8;;hidden tail")
+	if raw := h.app.View().Content; strings.Contains(raw, "\x1b]") {
+		t.Error("an escape sequence from a patch line reached the screen")
 	}
 }
 

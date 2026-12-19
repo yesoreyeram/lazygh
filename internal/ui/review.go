@@ -303,9 +303,15 @@ func (m reviewModel) startEdit(suggestion bool) (reviewModel, tea.Cmd) {
 			return m, infoStatus("suggestions replace new lines; use c to comment on a removed line")
 		}
 		if !exists {
-			// The textarea renders its value as is, so remote patch text is sanitized before it
-			// becomes the editable prefill (SEC-FR-01). Tabs are kept: they are part of the code.
-			body = review.SuggestionBody(theme.SanitizeCode(m.rows()[m.cursor.pos].Text))
+			// The textarea renders its value as is, so remote patch text must be safe to print
+			// (SEC-FR-01). A line with control or hidden characters can't be both safe and
+			// unchanged, and a suggestion that silently drops them would rewrite code the
+			// reviewer never saw, so it is refused (SEC-FR-12). Tabs are part of the code.
+			code := m.rows()[m.cursor.pos].Text
+			if !theme.SanitizesCleanly(code) {
+				return m, infoStatus("control characters on this line; use c to comment")
+			}
+			body = review.SuggestionBody(code)
 		}
 	}
 	m.mode, m.editAnchor = modeEdit, a
@@ -538,7 +544,7 @@ func (m reviewModel) diffRow(r diff.Row, hasDraft, selected bool, width int) str
 	if hasDraft {
 		marker = "✎"
 	}
-	text := theme.Sanitize(r.Text)
+	text := theme.SanitizeSource(r.Text) // show control bytes, never hide source (SEC-FR-12)
 	var line string
 	switch r.Kind {
 	case diff.KindAdd:

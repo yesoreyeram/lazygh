@@ -34,7 +34,10 @@ internal/auth         token resolution and the redacting Token type
 - **No request logging.** go-gh's `GH_DEBUG` logging is disabled (`LogIgnoreEnv`): it would print
   request headers, the token included, underneath the TUI.
 - **Sanitise at the edge of rendering.** Every remote string passes through `theme.Sanitize`
-  before it is styled.
+  before it is styled. Source under review (diff rows) uses `theme.SanitizeSource` instead, which
+  shows each control character as a marker (`␛`, `<U+009D>`) and keeps the bytes after it, so an
+  escape sequence can't hide code; suggestions are only prefilled from lines that
+  `theme.SanitizesCleanly` (SEC-FR-12).
 - **Job logs: redirects without credentials.** `GET …/actions/jobs/{id}/logs` answers with a
   redirect to short-lived log storage. go-gh adds the token to every request for the configured
   host *and its subdomains*, so the log client's transport (`storageRedirects`) follows the

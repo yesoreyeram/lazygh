@@ -63,6 +63,83 @@ func TestSanitize(t *testing.T) {
 	}
 }
 
+func TestSanitizeSource(t *testing.T) {
+	tests := []struct {
+		name, in, want string
+	}{
+		{"plain code", "return x + 1", "return x + 1"},
+		{"tab", "\tif x {", "    if x {"},
+		{"osc payload shown", "a := 1 \x1b]0;evil()\x07// ok", "a := 1 ␛]0;evil()␇// ok"},
+		{"unterminated osc keeps line", "x\x1b]8;;rest of line", "x␛]8;;rest of line"},
+		{"csi shown", "\x1b[2Jclear", "␛[2Jclear"},
+		{"c1 osc shown", "\u009d0;t\u009cy", "<U+009D>0;t<U+009C>y"},
+		{"raw c1 byte replaced", "a\x9db", "a\uFFFDb"},
+		{"c0 and del", "a\x00b\rc\x7fd", "a␀b␍c␡d"},
+		{"newline pictured", "a\nb", "a␊b"},
+		{"bidi shown", "x\u202ey", "x<U+202E>y"},
+		{"line separator shown", "a\u2028b", "a<U+2028>b"},
+		{"unicode kept", "✓ héllo 世界 👩\u200d💻", "✓ héllo 世界 👩\u200d💻"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := SanitizeSource(tt.in); got != tt.want {
+				t.Errorf("SanitizeSource(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSanitizesCleanly(t *testing.T) {
+	tests := []struct {
+		in   string
+		want bool
+	}{
+		{"\treturn x", true},
+		{"世界 👩\u200d💻", true},
+		{"a\x1b]0;t\x07b", false},
+		{"a\u202eb", false},
+		{"a\u2028b", false},
+		{"a\xffb", false},
+		{"a\rb", false},
+	}
+	for _, tt := range tests {
+		if got := SanitizesCleanly(tt.in); got != tt.want {
+			t.Errorf("SanitizesCleanly(%q) = %v, want %v", tt.in, got, tt.want)
+		}
+	}
+}
+
+func FuzzSanitizeSource(f *testing.F) {
+	for _, s := range []string{"\x1b]0;evil()\x07x", "\x1b]8;;rest", "\u009dx\u009cy", "\x9dx", "a\tb\r\n", "\xff\xfe", "\u202e\u2028x"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		out := SanitizeSource(in)
+		checkNoControls(t, in, out, "")
+		checkKeepsText(t, in, out)
+	})
+}
+
+// checkKeepsText fails unless every printable rune of in appears in out, in order: nothing a
+// reviewer should see is removed.
+func checkKeepsText(t *testing.T, in, out string) {
+	t.Helper()
+	rest := out
+	for i := 0; i < len(in); {
+		r, size := utf8.DecodeRuneInString(in[i:])
+		i += size
+		if (r == utf8.RuneError && size == 1) || r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) ||
+			isHiddenFormat(r) || r == '\u2028' || r == '\u2029' {
+			continue
+		}
+		at := strings.IndexRune(rest, r)
+		if at < 0 {
+			t.Fatalf("rune %U of %q missing or out of order in %q", r, in, out)
+		}
+		rest = rest[at+utf8.RuneLen(r):]
+	}
+}
+
 func FuzzSanitize(f *testing.F) {
 	for _, s := range []string{"\x1b[31mx", "\x1b]8;;u\x07y", "\u009b", "\x9b1m", "\u009dx\u009cy", "\x9dx\x9cy", "a\tb\n", "\xff\xfe", "\u202e\u2066x\u200b"} {
 		f.Add(s)

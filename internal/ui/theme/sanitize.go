@@ -44,6 +44,53 @@ func SanitizeCode(s string) string {
 	return sanitize(s, keepTabs)
 }
 
+// SanitizeSource makes source text under review safe to print without hiding any of it
+// (SEC-FR-12). Where Sanitize removes an escape sequence whole, which is right for titles and
+// logs, SanitizeSource replaces each control character with a visible marker and keeps every
+// byte after it as text: a control string in a diff line can then neither hide its payload nor
+// swallow the rest of the line. C0 controls and ESC become their Control Pictures symbol
+// (␛, ␇, ␍), DEL becomes ␡, C1 controls, bidirectional and invisible format characters and line
+// or paragraph separators become a marker such as <U+009D>, invalid UTF-8 bytes become U+FFFD
+// and tabs become four spaces.
+func SanitizeSource(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		switch {
+		case r == utf8.RuneError && size == 1:
+			b.WriteRune(utf8.RuneError)
+		case r == '\t':
+			b.WriteString("    ")
+		case r < 0x20:
+			b.WriteRune(controlPictures + r)
+		case r == 0x7f:
+			b.WriteRune(controlPictureDEL)
+		case isC1(r) || isHiddenFormat(r) || r == '\u2028' || r == '\u2029':
+			fmt.Fprintf(&b, "<%U>", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// SanitizesCleanly reports whether code holds nothing SanitizeCode would change: no control
+// characters other than tabs, no hidden format characters and no invalid UTF-8. Code that does
+// can't be offered as an editable suggestion without changing it (SEC-FR-12).
+func SanitizesCleanly(code string) bool {
+	return SanitizeCode(code) == code
+}
+
+const (
+	// controlPictures is the Unicode block whose symbols U+2400–U+241F picture the C0 controls.
+	controlPictures   = 0x2400
+	controlPictureDEL = '\u2421'
+)
+
+func isC1(r rune) bool { return r >= 0x80 && r <= 0x9f }
+
 // sanitizeOpt selects the whitespace controls sanitize keeps.
 type sanitizeOpt int
 
@@ -81,7 +128,7 @@ func sanitize(s string, opts ...sanitizeOpt) string {
 			}
 		case r == utf8.RuneError && size == 1:
 			b.WriteRune(utf8.RuneError) // invalid UTF-8 byte
-		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+		case r < 0x20 || r == 0x7f || isC1(r):
 			// Remaining C0, DEL and C1 controls.
 		case isHiddenFormat(r):
 			fmt.Fprintf(&b, "<%U>", r)

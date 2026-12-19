@@ -45,6 +45,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Escape sequences in diff lines are shown instead of removed: `␛]0;evil()␇` appears as text,
+  so a control string in a pull request can no longer hide its payload or the rest of its line
+  from the reviewer. A suggestion on such a line is refused with a note (use `c` to comment)
+  rather than silently dropping bytes the reviewer never saw (SEC-FR-12, #27).
 - Pressing `R` on a run's jobs while an earlier request is still loading no longer lets the
   slower reply put stale jobs back (ACT-FR-02).
 - The SHA-pinning check parses the workflow YAML instead of matching lines, so quoted or escaped
