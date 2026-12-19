@@ -47,8 +47,11 @@ All notable changes to this project are documented here. The format follows
 
 - Pressing `R` on a run's jobs while an earlier request is still loading no longer lets the
   slower reply put stale jobs back (ACT-FR-02).
-- The SHA-pinning check fails on `uses` keys it can't parse (flow mappings, quoted keys, values
-  on the next line) instead of passing them (SEC-NFR-06).
+- The SHA-pinning check parses the workflow YAML instead of matching lines, so quoted or escaped
+  `uses` keys, flow mappings, aliases, merge keys and complex keys can no longer hide an
+  unpinned action (SEC-NFR-06).
+- Marking a notification done or read while the inbox is refreshing no longer lets the
+  refresh's older answer bring the thread back or mark it unread again (INBOX-FR-02).
 - A job that completes before GitHub publishes its log no longer leaves the log screen claiming
   the job is running and checking every 10 s: it says the job completed, checks once more and
   then shows an error with `R` to retry (ACT-FR-07, #25).

@@ -112,6 +112,7 @@ type viewerLoadedMsg struct {
 }
 
 type inboxLoadedMsg struct {
+	gen   int // the request this replies to
 	items []github.Notification
 	err   error
 }

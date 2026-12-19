@@ -35,6 +35,7 @@ type inboxModel struct {
 	cursor  listCursor
 	height  int // rows of the screen body, set by resize
 	loading bool
+	loadGen int // the request whose reply counts; replies to superseded ones are dropped
 	err     error
 }
 
@@ -42,14 +43,23 @@ func newInbox(deps Deps) inboxModel {
 	return inboxModel{deps: deps, loading: true}
 }
 
+// load fetches the notifications; only the reply to the latest request is applied.
 func (m inboxModel) load() tea.Cmd {
-	deps := m.deps
+	deps, msg := m.deps, inboxLoadedMsg{gen: m.loadGen}
 	return func() tea.Msg {
 		ctx, cancel := deps.ctx()
 		defer cancel()
-		items, err := deps.Client.Notifications(ctx)
-		return inboxLoadedMsg{items: items, err: err}
+		msg.items, msg.err = deps.Client.Notifications(ctx)
+		return msg
 	}
+}
+
+// refresh fetches the notifications again, keeping them on screen meanwhile. It supersedes any
+// request still on its way, so an older answer can't replace a newer one.
+func (m inboxModel) refresh() (inboxModel, tea.Cmd) {
+	m.loadGen++
+	m.loading = true
+	return m, m.load()
 }
 
 func (m inboxModel) threadAction(id string, done bool) tea.Cmd {
@@ -116,6 +126,9 @@ func (m inboxModel) Update(msg tea.Msg) (inboxModel, tea.Cmd) {
 func (m inboxModel) update(msg tea.Msg) (inboxModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case inboxLoadedMsg:
+		if msg.gen != m.loadGen {
+			return m, nil // a reply to a superseded request
+		}
 		m.loading, m.err = false, msg.err
 		if msg.err != nil {
 			// With items on screen the panel keeps them, so the failure goes to the footer.
@@ -132,10 +145,23 @@ func (m inboxModel) update(msg tea.Msg) (inboxModel, tea.Cmd) {
 	return m, nil
 }
 
+// applyThreadAction shows a successful mark done or read. A refresh that was already on its way
+// may have been answered before the action, so it is started again: its reply would otherwise
+// bring the thread back.
 func (m inboxModel) applyThreadAction(msg threadActionMsg) (inboxModel, tea.Cmd) {
 	if msg.err != nil {
 		return m, errStatus(msg.err)
 	}
+	var reload tea.Cmd
+	if m.loading {
+		m, reload = m.refresh()
+	}
+	m, status := m.markThread(msg)
+	return m, tea.Batch(status, reload)
+}
+
+// markThread removes a thread marked done or shows it read.
+func (m inboxModel) markThread(msg threadActionMsg) (inboxModel, tea.Cmd) {
 	for i, n := range m.all {
 		if n.ID != msg.id {
 			continue
@@ -184,8 +210,7 @@ func (m inboxModel) handleKey(key string) (inboxModel, tea.Cmd) {
 		return m, nil
 	}
 	if key == "R" {
-		m.loading = true
-		return m, m.load()
+		return m.refresh()
 	}
 	n, ok := m.selected()
 	if !ok {

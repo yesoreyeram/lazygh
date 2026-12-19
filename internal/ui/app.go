@@ -228,7 +228,9 @@ func (a App) closeReview(refresh bool) (tea.Model, tea.Cmd) {
 	if !refresh {
 		return a, nil
 	}
-	return a, tea.Batch(a.inbox.load(), a.prs.load(a.prs.query))
+	var inboxCmd tea.Cmd
+	a.inbox, inboxCmd = a.inbox.refresh()
+	return a, tea.Batch(inboxCmd, a.prs.load(a.prs.query))
 }
 
 func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {

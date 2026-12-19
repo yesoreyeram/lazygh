@@ -194,3 +194,55 @@ func TestDiffShowsHiddenFormatCharacters(t *testing.T) {
 		t.Error("a bidirectional control from a patch line reached the screen")
 	}
 }
+
+// A refresh in flight when a thread is marked done is started again, and its stale reply is
+// dropped, so the done thread doesn't come back.
+func TestInboxActionDuringRefreshIsNotUndone(t *testing.T) {
+	for _, tc := range []struct {
+		key, call string
+		gone      bool
+	}{
+		{"d", "MarkThreadDone 2", true},
+		{"r", "MarkThreadRead 2", false},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			f := sampleFake()
+			before := append([]github.Notification(nil), f.Inbox...)
+			h := newHarness(t, f)
+			a := h.app.(App)
+			a.inbox.loading, a.inbox.loadGen = true, 5 // a refresh is on its way
+			h.app = a
+
+			// What GitHub answers once the action has landed.
+			f.Inbox = []github.Notification{before[0]}
+			if !tc.gone {
+				read := before[1]
+				read.Unread = false
+				f.Inbox = append(f.Inbox, read)
+			}
+			calls := countCalls(f.Calls, "Notifications", true)
+			h.key(tc.key) // first row: thread 2, the review request
+			if !contains(f.Calls, tc.call) {
+				t.Fatalf("calls = %v", f.Calls)
+			}
+			if got := countCalls(f.Calls, "Notifications", true); got != calls+1 {
+				t.Errorf("the refresh in flight was not started again (%d calls, want %d)", got, calls+1)
+			}
+
+			h.send(inboxLoadedMsg{gen: 5, items: before}) // the stale reply arrives last
+			h.assertView("Inbox (1 unread)")
+			if shown := strings.Contains(h.view(), "Fix panel"); shown == tc.gone {
+				t.Errorf("thread 2 shown = %v after %s", shown, tc.call)
+			}
+		})
+	}
+}
+
+func TestInboxDropsSupersededRefresh(t *testing.T) {
+	f := sampleFake()
+	h := newHarness(t, f)
+	h.key("R")
+	gen := h.app.(App).inbox.loadGen
+	h.send(inboxLoadedMsg{gen: gen - 1, items: nil})
+	h.assertView("Inbox (2 unread)", "Mentioned here")
+}

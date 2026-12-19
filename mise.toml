@@ -45,8 +45,7 @@ description = "go vet, golangci-lint (govet, staticcheck, gosec, errcheck, reviv
 run = [
   "go vet ./...",
   "golangci-lint run ./...",
-  "scripts/check-pinned-actions_test.sh",
-  "scripts/check-pinned-actions.sh",
+  "go run ./scripts/checkpins .github",
 ]
 
 [tasks.fix]
@@ -71,6 +70,7 @@ run = [
   "go test -run='^$' -fuzz=FuzzParse -fuzztime=${FUZZTIME:-30s} ./internal/joblog",
   "go test -run='^$' -fuzz=FuzzEditorRoundTrip -fuzztime=${FUZZTIME:-30s} ./internal/ui",
   "go test -run='^$' -fuzz=FuzzListFilter -fuzztime=${FUZZTIME:-30s} ./internal/ui",
+  "go test -run='^$' -fuzz=FuzzCheckYAML -fuzztime=${FUZZTIME:-30s} ./scripts/checkpins",
 ]
 
 # ---------- security ----------
