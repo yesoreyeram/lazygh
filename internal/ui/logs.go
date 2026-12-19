@@ -34,10 +34,11 @@ type logModel struct {
 	step      int   // number of the step the log was opened at; 0 for the whole job
 	visit     int64 // which opening of a log this is
 	pollGen   int   // the poll tick that counts; older ticks are ignored
+	loadGen   int   // the request whose reply counts; replies to superseded ones are dropped
 	lines     []joblog.Line
 	errs      []int // indexes of error lines
 	truncated bool
-	pending   bool // the job runs and GitHub hasn't published its log yet
+	pending   bool // GitHub hasn't published the log of a job that was running yet
 	cursor    listCursor
 	height    int // rows of the screen body, set by resize
 	loading   bool
@@ -46,7 +47,7 @@ type logModel struct {
 }
 
 func newLog(deps Deps, run github.WorkflowRun, job github.WorkflowJob, step int) logModel {
-	return logModel{deps: deps, run: run, job: job, step: step, visit: logVisits.Add(1), loading: true}
+	return logModel{deps: deps, run: run, job: job, step: step, visit: logVisits.Add(1)}
 }
 
 // resize records the body height so scrolling keeps its viewport between frames.
@@ -70,14 +71,32 @@ func (m logModel) live() bool {
 	return m.job.Status != github.RunCompleted
 }
 
+// startLoad fetches the log again. The reply of any request still on its way is dropped when
+// it arrives, so a slow, older answer can't replace a newer log or revive a completed job.
+func (m logModel) startLoad() (logModel, tea.Cmd) {
+	m.loadGen++
+	m.loading = true
+	return m, m.load()
+}
+
+// refreshNow is a reload the reader asked for: it also cancels the poll tick that is waiting,
+// so only one chain of polls runs.
+func (m logModel) refreshNow() (logModel, tea.Cmd) {
+	m.pollGen++
+	return m.startLoad()
+}
+
 // load fetches the log and parses it off the UI goroutine. For a running job it first fetches
 // the job's state, so a log fetched after the job completed is known to be its final one.
+// A 404 for a job that was running when the request started means GitHub hasn't published
+// the log yet, even if the job completed meanwhile: its final log appears shortly after.
 func (m logModel) load() tea.Cmd {
-	deps, repo, jobID, visit, live := m.deps, m.run.Repo, m.job.ID, m.visit, m.live()
+	deps, repo, jobID, live := m.deps, m.run.Repo, m.job.ID, m.live()
+	visit, gen := m.visit, m.loadGen
 	return func() tea.Msg {
 		ctx, cancel := deps.ctx()
 		defer cancel()
-		msg := jobLogLoadedMsg{visit: visit}
+		msg := jobLogLoadedMsg{visit: visit, gen: gen}
 		if live {
 			job, err := deps.Client.WorkflowJob(ctx, repo, jobID)
 			if err != nil {
@@ -111,16 +130,15 @@ func (m logModel) Update(msg tea.Msg) (logModel, tea.Cmd) {
 func (m logModel) update(msg tea.Msg) (logModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case jobLogLoadedMsg:
-		if msg.visit != m.visit {
-			return m, nil // a reply for a log that was replaced meanwhile
+		if msg.visit != m.visit || msg.gen != m.loadGen {
+			return m, nil // a reply for a replaced log or a superseded request
 		}
 		return m.applyLoaded(msg)
 	case logPollMsg:
 		if msg.visit != m.visit || msg.gen != m.pollGen {
 			return m, nil // a tick from an earlier visit or an earlier poll chain
 		}
-		m.loading = true
-		return m, m.load()
+		return m.startLoad()
 	case tea.KeyPressMsg:
 		return m.handleKey(msg.String())
 	}
@@ -128,7 +146,9 @@ func (m logModel) update(msg tea.Msg) (logModel, tea.Cmd) {
 }
 
 // applyLoaded stores the job's state and the parsed log, reports a failure or the job's
-// completion, and schedules the next poll while the job runs.
+// completion, and schedules the next poll while the job runs or its final log is unpublished.
+// That last poll asks for the log of a completed job, so a second 404 is reported as an error
+// instead of waiting forever.
 func (m logModel) applyLoaded(msg jobLogLoadedMsg) (logModel, tea.Cmd) {
 	wasLive, hadLines := m.live(), len(m.lines) > 0
 	if msg.job != nil {
@@ -146,7 +166,7 @@ func (m logModel) applyLoaded(msg jobLogLoadedMsg) (logModel, tea.Cmd) {
 		_, word, _ := statusState(m.job.Status, m.job.Conclusion)
 		cmds = append(cmds, infoStatus("job completed: "+word))
 	}
-	if m.live() {
+	if m.live() || m.pending {
 		m.pollGen++
 		cmds = append(cmds, m.pollAfter(logPollInterval))
 	}
@@ -239,8 +259,7 @@ func (m logModel) handleKey(key string) (logModel, tea.Cmd) {
 	case "n", "N":
 		return m.jumpToError(key == "n")
 	case "R":
-		m.loading = true
-		return m, m.load()
+		return m.refreshNow()
 	case "o":
 		return m, m.deps.openURLCmd(m.deps.jobURL(m.run.Repo, m.run.ID, m.job.ID, m.step))
 	}
@@ -328,10 +347,15 @@ func (m logModel) View(width, height int) string {
 
 func (m logModel) content(width, height int) string {
 	switch {
-	case !m.loaded && m.pending:
+	case !m.loaded && m.pending && m.live():
 		return emptyState(
 			"The job is running and GitHub hasn't published its log yet.",
 			fmt.Sprintf("Checking again every %s; press R to check now.", logPollInterval),
+		)
+	case !m.loaded && m.pending:
+		return emptyState(
+			"The job completed and GitHub hasn't published its log yet.",
+			fmt.Sprintf("Checking once more in %s; press R to check now.", logPollInterval),
 		)
 	case !m.loaded && m.err == nil:
 		return emptyState("Loading log…")

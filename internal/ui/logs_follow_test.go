@@ -191,3 +191,62 @@ func TestLogStepErrorsStayInStep(t *testing.T) {
 		t.Errorf("cursor = %d, want 0: the step's start, not a later step's error", got)
 	}
 }
+
+func TestLogJobCompletesBeforeItsLogIsPublished(t *testing.T) {
+	notFound := &api.HTTPError{StatusCode: http.StatusNotFound}
+	f := followFake("")
+	f.MethodErrs = map[string]error{"JobLog": notFound}
+	h := openRunningLog(t, f)
+
+	job := h.logModel().job
+	job.Status, job.Conclusion = github.RunCompleted, github.ConclusionFailure
+	setJob(f, job)
+	gen := h.logModel().pollGen
+	h.poll()
+	h.assertView("The job completed and GitHub hasn't published its log yet.", "Checking once more in 10s", "job completed: failure")
+	if strings.Contains(h.view(), "The job is running") {
+		t.Error("a completed job's unpublished log says the job is running")
+	}
+	if h.logModel().pollGen == gen {
+		t.Fatal("the final log of a just-completed job isn't checked again")
+	}
+
+	h.poll()
+	h.assertView("Couldn't load the log", "press R to retry")
+	if n := h.countCalls("WorkflowJob o/r/503"); n != 2 {
+		t.Errorf("WorkflowJob calls = %d, want 2: a completed job isn't fetched again", n)
+	}
+	gen = h.logModel().pollGen
+	h.poll()
+	if h.logModel().pollGen != gen {
+		t.Error("a log still missing after the job completed is polled forever")
+	}
+
+	f.MethodErrs = nil
+	f.Logs[runningJobID] = github.JobLog{Text: "final\n"}
+	h.key("R")
+	h.assertView("final", "(1 lines")
+}
+
+func TestLogDropsSupersededReplies(t *testing.T) {
+	f := followFake("one\ntwo\n")
+	h := openRunningLog(t, f)
+	m := h.logModel()
+	completed := m.job
+	completed.Status = github.RunCompleted
+	h.send(jobLogLoadedMsg{visit: m.visit, gen: m.loadGen - 1, job: &completed})
+	if !h.logModel().live() {
+		t.Error("an older reply turned the running job into a completed one")
+	}
+	h.assertView("(2 lines", "● live")
+
+	t.Run("refresh cancels the waiting tick", func(t *testing.T) {
+		waiting := h.logModel()
+		h.key("R")
+		before := h.countCalls("JobLog o/r/503")
+		h.send(logPollMsg{visit: waiting.visit, gen: waiting.pollGen})
+		if got := h.countCalls("JobLog o/r/503"); got != before {
+			t.Errorf("the tick R replaced fetched the log: %d calls, want %d", got, before)
+		}
+	})
+}

@@ -3,6 +3,8 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -26,15 +28,22 @@ func (t runsTarget) String() string {
 	return t.repo.String()
 }
 
-// sameAs reports whether a loaded message belongs to this target (the head SHA may have been
-// resolved meanwhile, so it doesn't take part).
-func (t runsTarget) sameAs(o runsTarget) bool {
-	return t.repo == o.repo && t.pr == o.pr
-}
+// runsPollInterval is how often a pull request's runs are fetched again while one of them is
+// queued or in progress: one request every 15s, only while the runs list is on screen.
+const runsPollInterval = 15 * time.Second
 
+// runsVisits numbers the times a runs list is opened, so replies and poll ticks meant for an
+// earlier list are told apart from the current one.
+var runsVisits atomic.Int64
+
+// runsModel lists workflow runs (ACT-FR-01). The runs of a pull request's head commit refresh
+// every runsPollInterval while any of them is queued or in progress (ACT-FR-05).
 type runsModel struct {
 	deps    Deps
 	target  runsTarget
+	visit   int64 // which opening of a runs list this is
+	pollGen int   // the poll tick that counts; older ticks are ignored
+	loadGen int   // the request whose reply counts; replies to superseded ones are dropped
 	items   []github.WorkflowRun
 	cursor  listCursor
 	height  int // rows of the screen body, set by resize
@@ -45,25 +54,41 @@ type runsModel struct {
 }
 
 func newRuns(deps Deps, target runsTarget) runsModel {
-	return runsModel{deps: deps, target: target, loading: true}
+	return runsModel{deps: deps, target: target, visit: runsVisits.Add(1)}
 }
 
 // load fetches the runs, first resolving a pull request's head commit when it isn't known.
 func (m runsModel) load() tea.Cmd {
 	deps, target := m.deps, m.target
+	msg := runsLoadedMsg{visit: m.visit, gen: m.loadGen, target: target}
 	return func() tea.Msg {
 		ctx, cancel := deps.ctx()
 		defer cancel()
 		if target.pr > 0 && target.headSHA == "" {
 			pr, err := deps.Client.PullRequest(ctx, target.repo, target.pr)
 			if err != nil {
-				return runsLoadedMsg{target: target, err: err}
+				msg.err = err
+				return msg
 			}
-			target.headSHA = pr.HeadSHA
+			msg.target.headSHA = pr.HeadSHA
 		}
-		items, err := deps.Client.WorkflowRuns(ctx, target.repo, github.RunFilter{HeadSHA: target.headSHA})
-		return runsLoadedMsg{target: target, items: items, err: err}
+		msg.items, msg.err = deps.Client.WorkflowRuns(ctx, target.repo, github.RunFilter{HeadSHA: msg.target.headSHA})
+		return msg
 	}
+}
+
+// live reports whether the list follows a pull request's head commit and one of its runs
+// hasn't completed, so the list is still changing.
+func (m runsModel) live() bool {
+	if m.target.pr == 0 {
+		return false
+	}
+	for _, run := range m.items {
+		if run.Status != github.RunCompleted {
+			return true
+		}
+	}
+	return false
 }
 
 // resize records the body height so scrolling keeps its viewport between frames.
@@ -87,27 +112,86 @@ func (m runsModel) Update(msg tea.Msg) (runsModel, tea.Cmd) {
 func (m runsModel) update(msg tea.Msg) (runsModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case runsLoadedMsg:
-		if !m.target.sameAs(msg.target) {
-			return m, nil // a reply for a screen that was replaced meanwhile
+		if msg.visit != m.visit || msg.gen != m.loadGen {
+			return m, nil // a reply for a replaced list or a superseded request
 		}
-		hadItems := len(m.items) > 0
-		m.loading, m.loaded, m.err = false, true, msg.err
-		if msg.err != nil {
-			return m, refreshFailed("workflow runs", msg.err, hadItems)
+		return m.applyLoaded(msg)
+	case runsPollMsg:
+		if msg.visit != m.visit || msg.gen != m.pollGen {
+			return m, nil // a tick from an earlier list or an earlier poll chain
 		}
-		m.target, m.items = msg.target, msg.items
-		m.cursor.clamp(len(m.items))
-		return m, nil
+		return m.startLoad()
 	case tea.KeyPressMsg:
 		return m.handleKey(msg.String())
 	}
 	return m, nil
 }
 
-// refresh reloads the runs, keeping the list on screen meanwhile.
-func (m runsModel) refresh() (runsModel, tea.Cmd) {
+// applyLoaded stores the runs, reports a failure or that every run completed, and schedules
+// the next refresh while a pull request's run is still queued or in progress. A failed
+// refresh keeps the list and keeps polling, so a network blip doesn't stop following.
+func (m runsModel) applyLoaded(msg runsLoadedMsg) (runsModel, tea.Cmd) {
+	wasLive, hadItems := m.live(), len(m.items) > 0
+	m.loading, m.loaded, m.err = false, true, msg.err
+	var cmds []tea.Cmd
+	if msg.err != nil {
+		cmds = append(cmds, refreshFailed("workflow runs", msg.err, hadItems))
+	} else {
+		m.target, m.items = msg.target, msg.items
+		m.cursor.clamp(len(m.items))
+		if wasLive && !m.live() {
+			cmds = append(cmds, infoStatus(m.completedSummary()))
+		}
+	}
+	if m.live() {
+		m.pollGen++
+		cmds = append(cmds, m.pollAfter(runsPollInterval))
+	}
+	return m, tea.Batch(cmds...)
+}
+
+// completedSummary says that every run finished and how many of them failed.
+func (m runsModel) completedSummary() string {
+	failed := 0
+	for _, run := range m.items {
+		if isFailure(run.Status, run.Conclusion) {
+			failed++
+		}
+	}
+	if failed == 0 {
+		return "all runs completed"
+	}
+	return fmt.Sprintf("all runs completed: %d failed", failed)
+}
+
+// pollAfter fetches the runs again after d, unless a newer poll replaced this one.
+func (m runsModel) pollAfter(d time.Duration) tea.Cmd {
+	msg := runsPollMsg{visit: m.visit, gen: m.pollGen}
+	return tea.Tick(d, func(time.Time) tea.Msg { return msg })
+}
+
+// startLoad fetches the runs, keeping the list on screen meanwhile. The reply of any request
+// still on its way is dropped when it arrives, so an older answer can't replace a newer one.
+func (m runsModel) startLoad() (runsModel, tea.Cmd) {
+	m.loadGen++
 	m.loading = true
 	return m, m.load()
+}
+
+// refresh is a reload the reader or a re-run asked for: it also cancels the poll tick that is
+// waiting, so only one chain of polls runs.
+func (m runsModel) refresh() (runsModel, tea.Cmd) {
+	m.pollGen++
+	return m.startLoad()
+}
+
+// resume refreshes a list that was still changing when the reader opened a run's jobs: its
+// polls stopped while it was hidden.
+func (m runsModel) resume() (runsModel, tea.Cmd) {
+	if !m.live() {
+		return m, nil
+	}
+	return m.refresh()
 }
 
 func (m runsModel) handleKey(key string) (runsModel, tea.Cmd) {
@@ -161,7 +245,11 @@ func (m runsModel) Title() string {
 	if m.target.headSHA != "" {
 		title += " @" + shortSHA(m.target.headSHA)
 	}
-	return fmt.Sprintf("%s (%d)", title, len(m.items))
+	title = fmt.Sprintf("%s (%d)", title, len(m.items))
+	if m.live() {
+		title += fmt.Sprintf(" · ● live, refreshing every %s", runsPollInterval)
+	}
+	return title
 }
 
 func (m runsModel) Hints() []theme.Hint {

@@ -31,11 +31,20 @@ All notable changes to this project are documented here. The format follows
   says `● live, following` or `paused: G follows` once you scroll away, a log GitHub hasn't
   published yet shows a waiting note, and polling stops when the job completes (with a
   `job completed: …` note) or the log is left (ACT-FR-07).
+- The runs of a pull request's head commit refresh every 15 s while any run is queued or in
+  progress: the title says `● live, refreshing every 15s`, an `all runs completed` note (with
+  the number that failed) appears when the last one finishes, and refreshing pauses while a
+  run's jobs are open and catches up on return (ACT-FR-05, ACT-NFR-04, #25).
 - Repo standards: mise tasks, golangci-lint, CI, CodeQL, Dependabot, agent instructions,
   requirement docs.
 
 ### Fixed
 
+- A job that completes before GitHub publishes its log no longer leaves the log screen claiming
+  the job is running and checking every 10 s: it says the job completed, checks once more and
+  then shows an error with `R` to retry (ACT-FR-07, #25).
+- Pressing `R` while a log is loading no longer lets an older reply replace newer output or
+  turn a completed job back into a running one (ACT-NFR-03, #25).
 - Escape sequences that start with an 8-bit C1 code (for example U+009B instead of `ESC [`, or
   an OSC that starts with U+009D and ends with U+009C) are removed whole from remote text, so
   their parameters no longer appear as stray text such as `31m` (SEC-FR-11, #24).

@@ -143,6 +143,8 @@ type reviewSubmittedMsg struct {
 }
 
 type runsLoadedMsg struct {
+	visit  int64
+	gen    int        // the request this replies to
 	target runsTarget // with the head SHA resolved for pull requests
 	items  []github.WorkflowRun
 	err    error
@@ -158,12 +160,19 @@ type jobsLoadedMsg struct {
 // state when it was fetched for a running job.
 type jobLogLoadedMsg struct {
 	visit     int64
+	gen       int                 // the request this replies to
 	job       *github.WorkflowJob // nil when the job wasn't fetched
 	lines     []joblog.Line
 	errs      []int
 	truncated bool
-	pending   bool // the job runs and its log isn't published yet
+	pending   bool // the job was running and its log isn't published yet
 	err       error
+}
+
+// runsPollMsg asks the runs list to fetch a pull request's runs again while some still run.
+type runsPollMsg struct {
+	visit int64
+	gen   int
 }
 
 // logPollMsg asks the open log to fetch a running job's log again.

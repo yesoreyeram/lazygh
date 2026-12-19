@@ -121,6 +121,13 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		a.runs, cmd = a.runs.Update(msg)
 		return a, cmd
+	case runsPollMsg:
+		if a.screen != screenRuns {
+			return a, nil // the runs list was left: esc back to it resumes refreshing
+		}
+		var cmd tea.Cmd
+		a.runs, cmd = a.runs.Update(msg)
+		return a, cmd
 	case openJobsMsg:
 		a.jobs = newJobs(a.deps, msg.run).resize(a.bodyHeight())
 		a.screen, a.status = screenJobs, ""
@@ -130,9 +137,10 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.jobs, cmd = a.jobs.Update(msg)
 		return a, cmd
 	case openLogMsg:
-		a.log = newLog(a.deps, msg.run, msg.job, msg.step).resize(a.bodyHeight())
+		var cmd tea.Cmd
+		a.log, cmd = newLog(a.deps, msg.run, msg.job, msg.step).resize(a.bodyHeight()).startLoad()
 		a.screen, a.status = screenLog, ""
-		return a, a.log.load()
+		return a, cmd
 	case jobLogLoadedMsg:
 		var cmd tea.Cmd
 		a.log, cmd = a.log.Update(msg)
@@ -246,7 +254,9 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return a.leaveRuns(), nil
 		case screenJobs:
 			a.screen = screenRuns
-			return a, nil
+			var cmd tea.Cmd
+			a.runs, cmd = a.runs.resume()
+			return a, cmd
 		case screenLog:
 			a.screen = screenJobs
 			return a, nil
@@ -395,10 +405,11 @@ func (a App) openRuns(arg string) (tea.Model, tea.Cmd) {
 	if !a.onActionsScreen() {
 		a.runsBack = a.screen
 	}
-	a.runs = newRuns(a.deps, target).resize(a.bodyHeight())
+	var cmd tea.Cmd
+	a.runs, cmd = newRuns(a.deps, target).resize(a.bodyHeight()).refresh()
 	a.screen = screenRuns
 	a.status = ""
-	return a, a.runs.load()
+	return a, cmd
 }
 
 func (a App) runsTargetFor(arg string) (runsTarget, error) {
