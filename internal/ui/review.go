@@ -1,0 +1,642 @@
+package ui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"charm.land/bubbles/v2/textarea"
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/yesoreyeram/lazygh/internal/diff"
+	"github.com/yesoreyeram/lazygh/internal/github"
+	"github.com/yesoreyeram/lazygh/internal/review"
+	"github.com/yesoreyeram/lazygh/internal/ui/theme"
+)
+
+// maxRowsPerFile caps how much of one patch is parsed and rendered (SEC-FR-04).
+const maxRowsPerFile = 5000
+
+type reviewMode int
+
+const (
+	modeBrowse reviewMode = iota
+	modeEdit
+	modeSubmit
+)
+
+var verdicts = []struct {
+	event github.ReviewEvent
+	label string
+	help  string
+}{
+	{github.EventApprove, "Approve", "Comments go out with your approval."},
+	{github.EventRequestChanges, "Request changes", "Blocks merging until you approve."},
+	{github.EventComment, "Comment", "Feedback only, no verdict."},
+}
+
+type parsedFile struct {
+	rows      []diff.Row
+	truncated bool
+}
+
+type reviewModel struct {
+	deps   Deps
+	repo   github.Repo
+	number int
+
+	loading bool
+	err     error
+	detail  github.PullRequestDetail
+	files   []github.ChangedFile
+	parsed  map[int]parsedFile
+
+	fileIdx int
+	cursor  listCursor
+	draft   *review.Draft
+
+	mode           reviewMode
+	editor         textarea.Model
+	editAnchor     review.Anchor
+	verdict        int
+	summary        textarea.Model
+	submitting     bool
+	submitErr      string
+	confirmDiscard bool
+}
+
+func newReview(deps Deps, repo github.Repo, number int) reviewModel {
+	return reviewModel{
+		deps: deps, repo: repo, number: number,
+		loading: true,
+		parsed:  map[int]parsedFile{},
+		draft:   review.NewDraft(""),
+		editor:  newTextarea("Write a comment (markdown)…"),
+		summary: newTextarea("Summary (required for request changes and comment)…"),
+	}
+}
+
+func newTextarea(placeholder string) textarea.Model {
+	ta := textarea.New()
+	ta.Placeholder = placeholder
+	ta.ShowLineNumbers = false
+	ta.Prompt = "  "
+	ta.CharLimit = 65536
+	return ta
+}
+
+func (m reviewModel) load() tea.Cmd {
+	deps, repo, number := m.deps, m.repo, m.number
+	return func() tea.Msg {
+		ctx, cancel := deps.ctx()
+		defer cancel()
+		detail, files, err := loadPullRequest(ctx, deps.Client, repo, number)
+		return prLoadedMsg{repo: repo, number: number, detail: detail, files: files, err: err}
+	}
+}
+
+// maxLoadAttempts bounds how often a review load restarts because the head moved underneath it.
+const maxLoadAttempts = 3
+
+// errHeadMoving means new commits kept arriving while the pull request loaded.
+var errHeadMoving = errors.New("new commits kept arriving while loading")
+
+// loadPullRequest fetches a pull request and its files as one consistent snapshot. Details and
+// files are separate calls, so a push between them would pin the review to a head whose diff the
+// reviewer never saw; the head is checked again after the files and the load restarts if it
+// moved (REV-NFR-02).
+func loadPullRequest(ctx context.Context, client github.Client, repo github.Repo, number int) (github.PullRequestDetail, []github.ChangedFile, error) {
+	detail, err := client.PullRequest(ctx, repo, number)
+	if err != nil {
+		return github.PullRequestDetail{}, nil, err
+	}
+	for range maxLoadAttempts {
+		files, err := client.PullRequestFiles(ctx, repo, number)
+		if err != nil {
+			return github.PullRequestDetail{}, nil, err
+		}
+		after, err := client.PullRequest(ctx, repo, number)
+		if err != nil {
+			return github.PullRequestDetail{}, nil, err
+		}
+		if after.HeadSHA == detail.HeadSHA {
+			return after, files, nil
+		}
+		detail = after
+	}
+	return github.PullRequestDetail{}, nil, errHeadMoving
+}
+
+func (m reviewModel) submit(sub github.ReviewSubmission) tea.Cmd {
+	deps, repo, number := m.deps, m.repo, m.number
+	return func() tea.Msg {
+		ctx, cancel := deps.ctx()
+		defer cancel()
+		err := deps.Client.SubmitReview(ctx, repo, number, sub)
+		return reviewSubmittedMsg{event: sub.Event, comments: len(sub.Comments), err: err}
+	}
+}
+
+// CapturesInput reports whether keys should go to a text field rather than global bindings.
+func (m reviewModel) CapturesInput() bool {
+	return m.mode != modeBrowse
+}
+
+func (m reviewModel) Update(msg tea.Msg) (reviewModel, tea.Cmd) {
+	switch msg := msg.(type) {
+	case prLoadedMsg:
+		if msg.repo != m.repo || msg.number != m.number {
+			return m, nil
+		}
+		m.loading, m.err = false, msg.err
+		if msg.err == nil {
+			m.detail, m.files = msg.detail, msg.files
+			m.draft = review.NewDraft(msg.detail.HeadSHA)
+			m = m.selectFile(0)
+		}
+		return m, nil
+	case reviewSubmittedMsg:
+		return m.handleSubmitted(msg)
+	case tea.KeyPressMsg:
+		switch m.mode {
+		case modeEdit:
+			return m.updateEditor(msg)
+		case modeSubmit:
+			return m.updateSubmit(msg)
+		default:
+			return m.updateBrowse(msg.String())
+		}
+	}
+	return m.updateTextField(msg)
+}
+
+// updateTextField hands everything else (paste, cursor blink, clipboard replies) to the text area
+// being edited, so pasted text isn't lost and the cursor blinks.
+func (m reviewModel) updateTextField(msg tea.Msg) (reviewModel, tea.Cmd) {
+	var cmd tea.Cmd
+	switch m.mode {
+	case modeEdit:
+		if paste, ok := msg.(tea.PasteMsg); ok {
+			msg = pasteForEditor(paste)
+		}
+		m.editor, cmd = m.editor.Update(msg)
+	case modeSubmit:
+		if !m.submitting {
+			m.summary, cmd = m.summary.Update(msg)
+		}
+	}
+	return m, cmd
+}
+
+// resize fits the stored text areas to a screen of the given size, so editing (cursor movement,
+// wrapping, scrolling) works on the same layout the view shows.
+func (m reviewModel) resize(width, height int) reviewModel {
+	ew, eh := editorSize(width, editPanelHeight(height))
+	m.editor.SetWidth(ew)
+	m.editor.SetHeight(eh)
+	sw, sh := summarySize(width, submitPanelHeight(height))
+	m.summary.SetWidth(sw)
+	m.summary.SetHeight(sh)
+	return m
+}
+
+func (m reviewModel) handleSubmitted(msg reviewSubmittedMsg) (reviewModel, tea.Cmd) {
+	m.submitting = false
+	if msg.err != nil {
+		m.submitErr = errorText(msg.err) + " · your draft is kept"
+		return m, nil
+	}
+	text := fmt.Sprintf("%s on %s#%d", verdictDone(msg.event), m.repo, m.number)
+	if msg.comments > 0 {
+		text += fmt.Sprintf(" with %d comment(s)", msg.comments)
+	}
+	m.mode = modeBrowse
+	return m, tea.Batch(infoStatus(text), func() tea.Msg { return closeReviewMsg{refresh: true} })
+}
+
+func verdictDone(e github.ReviewEvent) string {
+	switch e {
+	case github.EventApprove:
+		return "Approved"
+	case github.EventRequestChanges:
+		return "Requested changes"
+	default:
+		return "Commented"
+	}
+}
+
+func (m reviewModel) updateBrowse(key string) (reviewModel, tea.Cmd) {
+	if key != "esc" && key != "q" {
+		m.confirmDiscard = false
+	}
+	if m.loading || m.err != nil {
+		switch {
+		case key == "esc" || key == "q":
+			return m, func() tea.Msg { return closeReviewMsg{} }
+		case key == "R" && !m.loading:
+			m.loading, m.err = true, nil
+			return m, m.load()
+		}
+		return m, nil
+	}
+	rows := m.rows()
+	if m.cursor.handleKey(key, len(rows), 20) {
+		return m, nil
+	}
+	switch key {
+	case "]", "n":
+		return m.selectFile(m.fileIdx + 1), nil
+	case "[", "p":
+		return m.selectFile(m.fileIdx - 1), nil
+	case "c":
+		return m.startEdit(false)
+	case "s":
+		return m.startEdit(true)
+	case "x":
+		if a, ok := m.anchor(); ok && m.draft.Remove(a) {
+			return m, infoStatus("draft comment deleted")
+		}
+		return m, nil
+	case "S":
+		m.mode, m.submitErr = modeSubmit, ""
+		if m.draft.Len() > 0 && m.verdict == 0 {
+			m.verdict = 2 // drafts without a verdict usually mean "comment"
+		}
+		return m, m.summary.Focus()
+	case "o":
+		return m, m.deps.openURLCmd(m.deps.webURL(m.repo, "pull", m.number))
+	case "esc", "q":
+		if m.draft.Len() > 0 && !m.confirmDiscard {
+			m.confirmDiscard = true
+			return m, infoStatus(fmt.Sprintf("%d pending comment(s) will be discarded. Press esc again to leave, S to submit.", m.draft.Len()))
+		}
+		return m, func() tea.Msg { return closeReviewMsg{} }
+	}
+	return m, nil
+}
+
+func (m reviewModel) selectFile(i int) reviewModel {
+	if len(m.files) == 0 {
+		return m
+	}
+	m.fileIdx = max(0, min(i, len(m.files)-1))
+	m.cursor = listCursor{}
+	// Start on the first commentable row rather than the hunk header.
+	for i, r := range m.rows() {
+		if r.Commentable() {
+			m.cursor.pos = i
+			break
+		}
+	}
+	return m
+}
+
+func (m reviewModel) startEdit(suggestion bool) (reviewModel, tea.Cmd) {
+	a, ok := m.anchor()
+	if !ok {
+		return m, infoStatus("this line can't take a comment; move to an added, removed or unchanged line")
+	}
+	body, exists := m.draft.Get(a)
+	if suggestion {
+		if a.Side != github.SideRight {
+			return m, infoStatus("suggestions replace new lines; use c to comment on a removed line")
+		}
+		if !exists {
+			// The textarea renders its value as is, so remote patch text must be safe to print
+			// (SEC-FR-01). A line with control or hidden characters can't be both safe and
+			// unchanged, and a suggestion that silently drops them would rewrite code the
+			// reviewer never saw, so it is refused (SEC-FR-12). Tabs are part of the code.
+			code := m.rows()[m.cursor.pos].Text
+			if !theme.SanitizesCleanly(code) {
+				return m, infoStatus("control characters on this line; use c to comment")
+			}
+			body = review.SuggestionBody(code)
+		}
+	}
+	m.mode, m.editAnchor = modeEdit, a
+	m.editor.SetValue(toEditor(body))
+	return m, m.editor.Focus()
+}
+
+func (m reviewModel) updateEditor(msg tea.KeyPressMsg) (reviewModel, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.mode = modeBrowse
+		m.editor.Blur()
+		return m, infoStatus("comment discarded")
+	case "tab":
+		m.editor.InsertString(tabMarker)
+		return m, nil
+	case "ctrl+s":
+		m.draft.Put(m.editAnchor, fromEditor(m.editor.Value()))
+		m.mode = modeBrowse
+		m.editor.Blur()
+		return m, infoStatus(fmt.Sprintf("%d pending comment(s) · S to submit", m.draft.Len()))
+	}
+	var cmd tea.Cmd
+	m.editor, cmd = m.editor.Update(msg)
+	return m, cmd
+}
+
+func (m reviewModel) updateSubmit(msg tea.KeyPressMsg) (reviewModel, tea.Cmd) {
+	if m.submitting {
+		return m, nil
+	}
+	switch msg.String() {
+	case "esc":
+		m.mode = modeBrowse
+		m.summary.Blur()
+		return m, nil
+	case "tab":
+		m.verdict = (m.verdict + 1) % len(verdicts)
+		return m, nil
+	case "shift+tab":
+		m.verdict = (m.verdict + len(verdicts) - 1) % len(verdicts)
+		return m, nil
+	case "ctrl+s":
+		sub, err := m.draft.Submission(verdicts[m.verdict].event, m.summary.Value())
+		if err != nil {
+			m.submitErr = err.Error()
+			return m, nil
+		}
+		m.submitting, m.submitErr = true, ""
+		return m, m.submit(sub)
+	}
+	var cmd tea.Cmd
+	m.summary, cmd = m.summary.Update(msg)
+	return m, cmd
+}
+
+// rows returns the parsed rows of the current file, parsing on first use.
+func (m reviewModel) rows() []diff.Row {
+	if len(m.files) == 0 {
+		return nil
+	}
+	if p, ok := m.parsed[m.fileIdx]; ok {
+		return p.rows
+	}
+	rows, truncated := diff.Parse(m.files[m.fileIdx].Patch, maxRowsPerFile)
+	m.parsed[m.fileIdx] = parsedFile{rows: rows, truncated: truncated}
+	return rows
+}
+
+// anchor is the comment anchor of the cursor row.
+func (m reviewModel) anchor() (review.Anchor, bool) {
+	rows := m.rows()
+	if m.cursor.pos >= len(rows) {
+		return review.Anchor{}, false
+	}
+	line, side, ok := rows[m.cursor.pos].Anchor()
+	if !ok {
+		return review.Anchor{}, false
+	}
+	return review.Anchor{Path: m.files[m.fileIdx].Filename, Line: line, Side: side}, true
+}
+
+func (m reviewModel) Title() string {
+	return fmt.Sprintf("%s#%d", m.repo, m.number)
+}
+
+func (m reviewModel) Mode() string {
+	switch m.mode {
+	case modeEdit:
+		return "COMMENT"
+	case modeSubmit:
+		return "SUBMIT"
+	default:
+		return "REVIEW"
+	}
+}
+
+func (m reviewModel) Hints() []theme.Hint {
+	switch m.mode {
+	case modeEdit:
+		return []theme.Hint{{Key: "ctrl+s", Desc: "save draft"}, {Key: "tab", Desc: "insert tab " + tabMarker}, {Key: "esc", Desc: "cancel"}}
+	case modeSubmit:
+		return []theme.Hint{{Key: "tab", Desc: "verdict"}, {Key: "ctrl+s", Desc: "send review"}, {Key: "esc", Desc: "back"}}
+	}
+	if m.err != nil {
+		return []theme.Hint{{Key: "R", Desc: "retry"}, {Key: "esc", Desc: "back"}}
+	}
+	return []theme.Hint{{Key: "c", Desc: "comment"}, {Key: "s", Desc: "suggest"}, {Key: "x", Desc: "delete draft"}, {Key: "]/[", Desc: "file"}, {Key: "S", Desc: "submit"}, {Key: "o", Desc: "browser"}, {Key: "esc", Desc: "back"}}
+}
+
+// ---------- view ----------
+
+func (m reviewModel) View(width, height int) string {
+	if m.loading {
+		return theme.Panel(m.Title(), emptyState("Loading pull request…"), width, height, true)
+	}
+	if m.err != nil {
+		return theme.Panel(m.Title(), loadErrorState("the pull request", m.err, "press R to retry or esc to go back"), width, height, true)
+	}
+	bottom := ""
+	bottomHeight := 0
+	switch m.mode {
+	case modeEdit:
+		bottomHeight = editPanelHeight(height)
+		bottom = m.editorView(width, bottomHeight)
+	case modeSubmit:
+		bottomHeight = submitPanelHeight(height)
+		bottom = m.submitView(width, bottomHeight)
+	}
+	top := m.browseView(width, height-bottomHeight)
+	if bottom == "" {
+		return top
+	}
+	return top + "\n" + bottom
+}
+
+func (m reviewModel) browseView(width, height int) string {
+	filesWidth := 0
+	if width >= 100 {
+		filesWidth = min(40, width/4)
+	}
+	diffPanel := m.diffView(width-filesWidth, height)
+	if filesWidth == 0 {
+		return diffPanel
+	}
+	return joinColumns(m.filesView(filesWidth, height), diffPanel)
+}
+
+func (m reviewModel) filesView(width, height int) string {
+	inner := width - 2
+	lines := []string{
+		" " + theme.Bold.Render(theme.Truncate(theme.Sanitize(m.detail.Title), inner-2)),
+		" " + theme.Muted.Render("by ") + theme.Sanitize(m.detail.Author) + "  " +
+			theme.Good.Render(fmt.Sprintf("+%d", m.detail.Additions)) + " " + theme.Bad.Render(fmt.Sprintf("−%d", m.detail.Deletions)),
+		" " + theme.Key.Render(fmt.Sprintf("✎ %d pending", m.draft.Len())),
+		"",
+	}
+	drafts := map[string]int{}
+	for _, c := range m.draft.Comments() {
+		drafts[c.Path]++
+	}
+	visible := max(height-2-len(lines), 1)
+	start := max(0, m.fileIdx-visible+1)
+	for i := start; i < min(start+visible, len(m.files)); i++ {
+		f := m.files[i]
+		marker := "  "
+		if n := drafts[f.Filename]; n > 0 {
+			marker = theme.Key.Render("✎ ")
+		}
+		row := marker + theme.Sanitize(shortPath(f.Filename, inner-14)) + " " +
+			theme.Good.Render(fmt.Sprintf("+%d", f.Additions)) + theme.Bad.Render(fmt.Sprintf("−%d", f.Deletions))
+		if i == m.fileIdx {
+			row = theme.Highlight(row, inner-1)
+		}
+		lines = append(lines, " "+row)
+	}
+	return theme.Panel(fmt.Sprintf("Files %d", len(m.files)), strings.Join(lines, "\n"), width, height, false)
+}
+
+func (m reviewModel) diffView(width, height int) string {
+	if len(m.files) == 0 {
+		return theme.Panel(m.Title(), emptyState("This pull request has no changed files."), width, height, true)
+	}
+	f := m.files[m.fileIdx]
+	title := fmt.Sprintf("%s · +%d −%d · file %d/%d", theme.Sanitize(f.Filename), f.Additions, f.Deletions, m.fileIdx+1, len(m.files))
+	rows := m.rows()
+	if f.Patch == "" {
+		return theme.Panel(title, emptyState("No diff to show: binary file or too large for GitHub to render. Press o to open in the browser."), width, height, true)
+	}
+	inner := width - 2
+	lines, cursorLine := m.diffLines(f.Filename, rows, inner)
+	if m.parsed[m.fileIdx].truncated {
+		lines = append(lines, theme.Muted.Render(fmt.Sprintf(" … diff truncated at %d lines; press o to see it all", maxRowsPerFile)))
+	}
+	visible := height - 2
+	start := 0
+	if cursorLine >= visible {
+		start = cursorLine - visible/2
+	}
+	end := min(start+visible, len(lines))
+	return theme.Panel(title, strings.Join(lines[start:end], "\n"), width, height, true)
+}
+
+// diffLines renders rows plus drafted comments and returns the index of the cursor's line.
+func (m reviewModel) diffLines(path string, rows []diff.Row, width int) ([]string, int) {
+	lines := make([]string, 0, len(rows))
+	cursorLine := 0
+	for i, r := range rows {
+		if i == m.cursor.pos {
+			cursorLine = len(lines)
+		}
+		var body string
+		var hasDraft bool
+		if line, side, ok := r.Anchor(); ok {
+			body, hasDraft = m.draft.Get(review.Anchor{Path: path, Line: line, Side: side})
+		}
+		lines = append(lines, m.diffRow(r, hasDraft, i == m.cursor.pos, width))
+		if hasDraft {
+			for _, l := range commentPreview(body, 3) {
+				lines = append(lines, theme.Key.Render(theme.Truncate("            │ "+l, width)))
+			}
+		}
+	}
+	return lines, cursorLine
+}
+
+func (m reviewModel) diffRow(r diff.Row, hasDraft, selected bool, width int) string {
+	gutter := fmt.Sprintf("%4s %4s ", lineNo(r.OldLine), lineNo(r.NewLine))
+	marker := " "
+	if hasDraft {
+		marker = "✎"
+	}
+	text := theme.SanitizeSource(r.Text) // show control bytes, never hide source (SEC-FR-12)
+	var line string
+	switch r.Kind {
+	case diff.KindAdd:
+		line = theme.Muted.Render(gutter) + theme.Key.Render(marker) + theme.Added.Render(theme.Pad("+"+text, width-11))
+	case diff.KindDel:
+		line = theme.Muted.Render(gutter) + theme.Key.Render(marker) + theme.Removed.Render(theme.Pad("-"+text, width-11))
+	case diff.KindContext:
+		line = theme.Muted.Render(gutter) + theme.Key.Render(marker) + " " + text
+	case diff.KindHunk:
+		line = theme.Info.Render(text)
+	default:
+		line = theme.Muted.Render(text)
+	}
+	if selected {
+		return theme.Highlight(line, width)
+	}
+	return theme.Truncate(line, width)
+}
+
+func (m reviewModel) editorView(width, height int) string {
+	side := "new"
+	if m.editAnchor.Side == github.SideLeft {
+		side = "old"
+	}
+	title := fmt.Sprintf("Comment · %s:%d (%s)", theme.Sanitize(m.editAnchor.Path), m.editAnchor.Line, side)
+	return theme.Panel(title, m.editor.View()+"\n"+" "+theme.Hints(m.Hints(), width-4), width, height, true)
+}
+
+func (m reviewModel) submitView(width, height int) string {
+	lines := []string{" " + theme.Key.Render(fmt.Sprintf("✎ %d pending comment(s)", m.draft.Len())) + theme.Muted.Render(" · reviewing "+shortSHA(m.draft.CommitID)), ""}
+	for i, v := range verdicts {
+		mark, style := "( )", theme.Text
+		if i == m.verdict {
+			mark, style = "(•)", theme.Good.Bold(true)
+		}
+		lines = append(lines, " "+style.Render(mark+" "+v.label)+"  "+theme.Muted.Render(v.help))
+	}
+	lines = append(lines, "", " "+theme.Muted.Render("Summary"), m.summary.View())
+	switch {
+	case m.submitting:
+		lines = append(lines, " "+theme.Info.Render("Sending review…"))
+	case m.submitErr != "":
+		lines = append(lines, " "+theme.Bad.Render("✗ "+theme.Sanitize(m.submitErr)))
+	default:
+		lines = append(lines, "")
+	}
+	lines = append(lines, " "+theme.Hints(m.Hints(), width-4))
+	return theme.Panel("Submit review · "+m.Title(), strings.Join(lines, "\n"), width, height, true)
+}
+
+func commentPreview(body string, maxLines int) []string {
+	lines := strings.Split(theme.SanitizeLines(body), "\n")
+	if len(lines) > maxLines {
+		lines = append(lines[:maxLines], "…")
+	}
+	return lines
+}
+
+func lineNo(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return fmt.Sprint(n)
+}
+
+func shortSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
+}
+
+// shortPath keeps the end of a long path, which is the part that identifies the file.
+func shortPath(p string, width int) string {
+	if width <= 1 || len([]rune(p)) <= width {
+		return p
+	}
+	r := []rune(p)
+	return "…" + string(r[len(r)-width+1:])
+}
+
+// joinColumns places two equally tall blocks side by side.
+func joinColumns(left, right string) string {
+	l, r := strings.Split(left, "\n"), strings.Split(right, "\n")
+	out := make([]string, max(len(l), len(r)))
+	for i := range out {
+		if i < len(l) {
+			out[i] += l[i]
+		}
+		if i < len(r) {
+			out[i] += r[i]
+		}
+	}
+	return strings.Join(out, "\n")
+}

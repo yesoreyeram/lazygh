@@ -1,0 +1,11 @@
+/bin/
+/dist/
+/lazygh
+/lazygh.exe
+coverage.out
+*.test
+*.prof
+testdata/fuzz/**/corpus-local/
+.DS_Store
+.idea/
+.vscode/
