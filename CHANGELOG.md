@@ -42,6 +42,11 @@ All notable changes to this project are documented here. The format follows
   rows (TUI-FR-05, #26).
 - Repo standards: mise tasks, golangci-lint, CI, CodeQL, Dependabot, agent instructions,
   requirement docs.
+- An organization that enforces SAML SSO no longer shows a raw 403: the screen says the token
+  isn't authorized for it and shows the organization's authorization link, kept only when it is
+  an `https://<host>/orgs/<org>/sso` page on the configured host (AUTH-FR-07).
+- Fine-grained PATs and GitHub App tokens are detected (no `X-OAuth-Scopes`): the footer warns at
+  sign-in and the inbox explains that notifications need a classic token (AUTH-FR-08).
 
 ### Fixed
 

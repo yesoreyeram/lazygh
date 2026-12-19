@@ -205,6 +205,10 @@ func (a App) routeOther(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, tea.Batch(cmds...)
 }
 
+// fineGrainedNote is shown when the token is a fine-grained PAT or a GitHub App token:
+// pull requests work within its permissions, the inbox doesn't (AUTH-FR-08).
+const fineGrainedNote = "Fine-grained or GitHub App token: the inbox needs a classic token (gh auth login)"
+
 func (a App) handleViewer(msg viewerLoadedMsg) (tea.Model, tea.Cmd) {
 	if msg.err != nil {
 		a.status, a.statusErr = "Sign-in check failed: "+msg.err.Error(), true
@@ -218,6 +222,9 @@ func (a App) handleViewer(msg viewerLoadedMsg) (tea.Model, tea.Cmd) {
 		a.status = fmt.Sprintf("Token is missing scopes: %s. Run gh auth refresh -s %s",
 			strings.Join(missing, ", "), strings.Join(missing, ","))
 		a.statusErr = true
+	}
+	if a.deps.Client.TokenKind() == github.TokenKindScopeless {
+		a.status, a.statusErr = fineGrainedNote, true
 	}
 	return a, nil
 }

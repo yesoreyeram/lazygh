@@ -31,6 +31,10 @@ internal/auth         token resolution and the redacting Token type
   `X-Accepted-OAuth-Scopes` the token lacks into a `github.ScopeError`; the inbox, PR lists and
   review show the scope and the `gh auth refresh -s …` command instead of a raw API error, a
   refused submit keeps the draft, and the PR list notes "public repos only" without `repo`.
+  A 403 with `X-GitHub-SSO: required` becomes a `github.SSOError` whose link is rebuilt from
+  validated parts (`https://<host>/orgs/<org>/sso`) and only displayed, never requested; a 403 on
+  the notifications endpoints without `X-OAuth-Scopes` becomes a `github.ClassicTokenError`.
+  `Client.TokenKind` reads the token kind from successful responses (AUTH-FR-07, AUTH-FR-08).
 - **No request logging.** go-gh's `GH_DEBUG` logging is disabled (`LogIgnoreEnv`): it would print
   request headers, the token included, underneath the TUI.
 - **Sanitise at the edge of rendering.** Every remote string passes through `theme.Sanitize`

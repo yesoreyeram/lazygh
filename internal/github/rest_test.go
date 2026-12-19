@@ -129,8 +129,8 @@ func TestViewerRecordsScopesAndRateLimit(t *testing.T) {
 
 func TestSearchRateLimitDoesNotOverwriteCore(t *testing.T) {
 	h := &headerRecorder{}
-	h.record(http.Header{"X-Ratelimit-Remaining": {"4000"}, "X-Ratelimit-Limit": {"5000"}})
-	h.record(http.Header{"X-Ratelimit-Remaining": {"29"}, "X-Ratelimit-Limit": {"30"}, "X-Ratelimit-Resource": {"search"}})
+	h.record(http.StatusOK, http.Header{"X-Ratelimit-Remaining": {"4000"}, "X-Ratelimit-Limit": {"5000"}})
+	h.record(http.StatusOK, http.Header{"X-Ratelimit-Remaining": {"29"}, "X-Ratelimit-Limit": {"30"}, "X-Ratelimit-Resource": {"search"}})
 	if rl := h.rateLimit(); rl.Remaining != 4000 {
 		t.Errorf("remaining = %d, want the core quota", rl.Remaining)
 	}

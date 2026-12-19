@@ -15,6 +15,7 @@ type headerRecorder struct {
 	mu     sync.Mutex
 	rate   RateLimit
 	scopes []string
+	kind   TokenKind
 }
 
 func (h *headerRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -22,13 +23,17 @@ func (h *headerRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	h.record(resp.Header)
+	h.record(resp.StatusCode, resp.Header)
 	return resp, nil
 }
 
-func (h *headerRecorder) record(header http.Header) {
+func (h *headerRecorder) record(status int, header http.Header) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	raw, hasScopes := header["X-Oauth-Scopes"]
+	if kind := recordedKind(status, hasScopes); kind != TokenKindUnknown {
+		h.kind = kind
+	}
 	if remaining, err := strconv.Atoi(header.Get("X-RateLimit-Remaining")); err == nil {
 		limit, _ := strconv.Atoi(header.Get("X-RateLimit-Limit"))
 		// Search has its own, much smaller quota; don't let it overwrite the core quota.
@@ -36,7 +41,7 @@ func (h *headerRecorder) record(header http.Header) {
 			h.rate = RateLimit{Limit: limit, Remaining: remaining, Known: true}
 		}
 	}
-	if raw, ok := header["X-Oauth-Scopes"]; ok && len(raw) > 0 {
+	if hasScopes && len(raw) > 0 {
 		h.scopes = splitScopes(raw[0])
 	}
 }
@@ -45,6 +50,12 @@ func (h *headerRecorder) rateLimit() RateLimit {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.rate
+}
+
+func (h *headerRecorder) tokenKind() TokenKind {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.kind
 }
 
 func (h *headerRecorder) grantedScopes() []string {

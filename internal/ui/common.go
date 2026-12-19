@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/yesoreyeram/lazygh/internal/auth"
 	"github.com/yesoreyeram/lazygh/internal/github"
 	"github.com/yesoreyeram/lazygh/internal/joblog"
 	"github.com/yesoreyeram/lazygh/internal/ui/theme"
@@ -216,28 +217,67 @@ func errStatus(err error) tea.Cmd {
 	return func() tea.Msg { return statusMsg{text: errorText(err), isErr: true} }
 }
 
-// errorText is the one-line message for a failed call. A refusal for a missing OAuth scope is
-// reduced to the scope to add and the command that adds it (SEC-FR-05).
+// errorText is the one-line message for a failed call. Refusals for a missing OAuth scope,
+// SAML SSO or a fine-grained token are reduced to the cause and its fix (SEC-FR-05,
+// AUTH-FR-07, AUTH-FR-08).
 func errorText(err error) string {
-	var scopeErr *github.ScopeError
-	if errors.As(err, &scopeErr) {
+	var (
+		scopeErr   *github.ScopeError
+		ssoErr     *github.SSOError
+		classicErr *github.ClassicTokenError
+	)
+	switch {
+	case errors.As(err, &ssoErr):
+		return ssoErr.Error()
+	case errors.As(err, &classicErr):
+		return classicErr.Error()
+	case errors.As(err, &scopeErr):
 		return scopeErr.Error()
+	default:
+		return err.Error()
 	}
-	return err.Error()
 }
 
-// loadErrorState explains why what couldn't load and what to do next. A missing scope degrades
-// the feature with the command that grants it instead of a raw API error (SEC-FR-05).
+// loadErrorState explains why what couldn't load and what to do next. A refusal caused by the
+// token (missing scope, SAML SSO, fine-grained token) degrades the feature with the fix instead
+// of a raw API error (SEC-FR-05, AUTH-FR-07, AUTH-FR-08).
 func loadErrorState(what string, err error, next string) string {
-	var scopeErr *github.ScopeError
-	if !errors.As(err, &scopeErr) {
+	var (
+		scopeErr   *github.ScopeError
+		ssoErr     *github.SSOError
+		classicErr *github.ClassicTokenError
+	)
+	switch {
+	case errors.As(err, &ssoErr):
+		return emptyState(ssoState(what, ssoErr, next)...)
+	case errors.As(err, &classicErr):
+		return emptyState(
+			"Can't show "+what+": the notifications API needs a classic token.",
+			"Fine-grained PATs and GitHub App tokens can't read notifications.",
+			"Run gh auth login, or use a classic PAT with "+strings.Join(auth.RequiredScopes, ", ")+".",
+			"Then "+next+".",
+		)
+	case errors.As(err, &scopeErr):
+		return emptyState(
+			fmt.Sprintf("Can't show %s: the token lacks the %s scope.", what, theme.Sanitize(scopeErr.Scopes())),
+			"Grant it with: "+theme.Sanitize(scopeErr.FixCommand()),
+			"Then "+next+".",
+		)
+	default:
 		return emptyState("Couldn't load " + what + ": " + theme.Sanitize(err.Error()) + "  ·  " + next)
 	}
-	return emptyState(
-		fmt.Sprintf("Can't show %s: the token lacks the %s scope.", what, theme.Sanitize(scopeErr.Scopes())),
-		"Grant it with: "+theme.Sanitize(scopeErr.FixCommand()),
-		"Then "+next+".",
-	)
+}
+
+// ssoState explains a SAML SSO refusal. The link has its own line so it stays whole and
+// clickable in terminals that detect URLs.
+func ssoState(what string, err *github.SSOError, next string) []string {
+	lines := []string{"Can't show " + what + ": an organization enforces SAML SSO", "and this token isn't authorized for it."}
+	if err.URL == "" {
+		lines = append(lines, "Authorize it for the organization in your GitHub token settings.")
+	} else {
+		lines = append(lines, "Authorize it at:", theme.Sanitize(err.URL))
+	}
+	return append(lines, "Then "+next+".")
 }
 
 // refreshFailed reports a failed list load in the footer when the list still shows earlier

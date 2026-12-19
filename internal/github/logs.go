@@ -33,7 +33,7 @@ func (c *REST) JobLog(ctx context.Context, repo Repo, jobID int64) (JobLog, erro
 	path := fmt.Sprintf("%s/actions/jobs/%d/logs", repoPath(repo), jobID)
 	resp, err := c.logs.RequestWithContext(ctx, http.MethodGet, path, nil)
 	if err != nil {
-		return JobLog{}, fmt.Errorf("get log of job %d in %s: %w", jobID, repo, classifyScopeError(err))
+		return JobLog{}, fmt.Errorf("get log of job %d in %s: %w", jobID, repo, c.classify(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	text, truncated, err := readTail(resp.Body, MaxJobLogBytes)

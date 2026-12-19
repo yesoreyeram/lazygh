@@ -23,6 +23,7 @@ type Fake struct {
 	Jobs          map[int64][]WorkflowJob // WorkflowJobs returns those of the requested run
 	Logs          map[int64]JobLog        // JobLog returns the log of the requested job
 	GrantedScopes []string
+	Kind          TokenKind
 	Rate          RateLimit
 	Err           error // returned by every call when set
 	// MethodErrs fails single methods, keyed by name ("SubmitReview"); it takes precedence
@@ -140,3 +141,4 @@ func (f *Fake) RerunJob(_ context.Context, repo Repo, jobID int64) error {
 
 func (f *Fake) Scopes() []string     { return f.GrantedScopes }
 func (f *Fake) RateLimit() RateLimit { return f.Rate }
+func (f *Fake) TokenKind() TokenKind { return f.Kind }

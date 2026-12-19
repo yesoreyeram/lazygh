@@ -42,6 +42,7 @@ type REST struct {
 	api     *api.RESTClient
 	logs    *api.RESTClient // follows log redirects without credentials (SEC-FR-09)
 	headers *headerRecorder
+	host    string // the configured host; SSO links elsewhere are dropped (AUTH-FR-07)
 }
 
 var _ Client = (*REST)(nil)
@@ -74,23 +75,39 @@ func NewREST(opts Options) (*REST, error) {
 	if err != nil {
 		return nil, fmt.Errorf("github log client: %w", err)
 	}
-	return &REST{api: client, logs: logs, headers: recorder}, nil
+	return &REST{api: client, logs: logs, headers: recorder, host: opts.Host}, nil
 }
 
 func (c *REST) Scopes() []string     { return c.headers.grantedScopes() }
 func (c *REST) RateLimit() RateLimit { return c.headers.rateLimit() }
 
+// TokenKind reports whether the token is classic, as seen on the last successful response.
+func (c *REST) TokenKind() TokenKind { return c.headers.tokenKind() }
+
+// classify turns refusals the UI explains differently into typed errors: SAML SSO enforcement
+// (*SSOError) and missing OAuth scopes (*ScopeError).
+func (c *REST) classify(err error) error {
+	if err == nil {
+		return nil
+	}
+	if sso, ok := asSSOError(err, c.host); ok {
+		return sso
+	}
+	return classifyScopeError(err)
+}
+
 // do sends one request on the configured host and decodes the JSON answer into resp. A nil
 // resp ignores the body: endpoints such as the re-runs answer 201 with no body at all, which
 // go-gh would fail to decode. Refusals caused by a missing OAuth scope come back as
-// *ScopeError so the UI can degrade the feature with an actionable message.
+// *ScopeError, and refusals for SAML SSO as *SSOError, so the UI can degrade the feature with
+// an actionable message.
 func (c *REST) do(ctx context.Context, method, path string, body io.Reader, resp any) error {
 	if resp != nil {
-		return classifyScopeError(c.api.DoWithContext(ctx, method, path, body, resp))
+		return c.classify(c.api.DoWithContext(ctx, method, path, body, resp))
 	}
 	r, err := c.api.RequestWithContext(ctx, method, path, body)
 	if err != nil {
-		return classifyScopeError(err)
+		return c.classify(err)
 	}
 	defer func() { _ = r.Body.Close() }()
 	drain(r.Body)
@@ -128,7 +145,7 @@ func (c *REST) Notifications(ctx context.Context) ([]Notification, error) {
 	var resp []notificationJSON
 	path := fmt.Sprintf("notifications?per_page=%d", maxListItems)
 	if err := c.do(ctx, http.MethodGet, path, nil, &resp); err != nil {
-		return nil, fmt.Errorf("list notifications: %w", err)
+		return nil, fmt.Errorf("list notifications: %w", classifyClassicOnly(err))
 	}
 	out := make([]Notification, 0, len(resp))
 	for _, n := range resp {
@@ -154,7 +171,7 @@ func (c *REST) Notifications(ctx context.Context) ([]Notification, error) {
 func (c *REST) MarkThreadRead(ctx context.Context, threadID string) error {
 	path := "notifications/threads/" + url.PathEscape(threadID)
 	if err := c.do(ctx, http.MethodPatch, path, nil, nil); err != nil {
-		return fmt.Errorf("mark thread %s read: %w", threadID, err)
+		return fmt.Errorf("mark thread %s read: %w", threadID, classifyClassicOnly(err))
 	}
 	return nil
 }
@@ -163,7 +180,7 @@ func (c *REST) MarkThreadRead(ctx context.Context, threadID string) error {
 func (c *REST) MarkThreadDone(ctx context.Context, threadID string) error {
 	path := "notifications/threads/" + url.PathEscape(threadID)
 	if err := c.do(ctx, http.MethodDelete, path, nil, nil); err != nil {
-		return fmt.Errorf("mark thread %s done: %w", threadID, err)
+		return fmt.Errorf("mark thread %s done: %w", threadID, classifyClassicOnly(err))
 	}
 	return nil
 }

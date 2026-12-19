@@ -252,5 +252,7 @@ type Client interface {
 	RerunJob(ctx context.Context, repo Repo, jobID int64) error
 	// Scopes are the OAuth scopes reported by the last response (empty for fine-grained tokens).
 	Scopes() []string
+	// TokenKind tells classic tokens from fine-grained PATs and GitHub App tokens (AUTH-FR-08).
+	TokenKind() TokenKind
 	RateLimit() RateLimit
 }

@@ -14,8 +14,10 @@ or GitHub App tokens.
 | AUTH-FR-04  | Read granted scopes (`X-OAuth-Scopes`) and warn when `repo`, `read:org` or `notifications` is missing.                       | P0       | Done   |
 | AUTH-FR-05  | OAuth device flow login inside the TUI when no token is found.                                                                | P1       | Todo   |
 | AUTH-FR-06  | `:ctx` view to switch between hosts and accounts.                                                                             | P1       | Todo   |
-| AUTH-FR-07  | Detect SAML SSO enforcement (`X-GitHub-SSO`) and show the authorization link.                                                 | P1       | Todo   |
-| AUTH-FR-08  | Detect fine-grained PATs and GitHub App tokens (no `X-OAuth-Scopes` header) and explain that the inbox needs a classic token. | P1       | Todo   |
+| AUTH-FR-07  | Detect SAML SSO enforcement (`X-GitHub-SSO`) and show the authorization link.                                                 | P1       | Done (#28) |
+| AUTH-FR-08  | Detect fine-grained PATs and GitHub App tokens (no `X-OAuth-Scopes` header) and explain that the inbox needs a classic token. | P1       | Done (#28) |
+| AUTH-FR-09  | `o` on an SSO refusal opens the validated authorization link in the browser (long links are cut off at 80 columns).           | P2       | Todo   |
+| AUTH-FR-10  | Note in PR lists when results are hidden by SAML SSO (`X-GitHub-SSO: partial-results`).                                       | P1       | Todo   |
 
 ## Non-functional requirements
 
