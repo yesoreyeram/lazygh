@@ -35,11 +35,20 @@ All notable changes to this project are documented here. The format follows
   progress: the title says `● live, refreshing every 15s`, an `all runs completed` note (with
   the number that failed) appears when the last one finishes, and refreshing pauses while a
   run's jobs are open and catches up on return (ACT-FR-05, ACT-NFR-04, #25).
+- `/` filters the inbox, the pull request lists, workflow runs and jobs as you type: every word
+  must appear in a row (repository, number, title, author, reason, workflow, branch, state, job
+  or step name), case ignored. `enter` keeps the filter, `esc` clears it, and the panel title
+  shows how many rows match; refreshes keep the filter and every action works on the filtered
+  rows (TUI-FR-05, #26).
 - Repo standards: mise tasks, golangci-lint, CI, CodeQL, Dependabot, agent instructions,
   requirement docs.
 
 ### Fixed
 
+- Pressing `R` on a run's jobs while an earlier request is still loading no longer lets the
+  slower reply put stale jobs back (ACT-FR-02).
+- The SHA-pinning check fails on `uses` keys it can't parse (flow mappings, quoted keys, values
+  on the next line) instead of passing them (SEC-NFR-06).
 - A job that completes before GitHub publishes its log no longer leaves the log screen claiming
   the job is running and checking every 10 s: it says the job completed, checks once more and
   then shows an error with `R` to retry (ACT-FR-07, #25).

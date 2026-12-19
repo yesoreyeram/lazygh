@@ -27,8 +27,10 @@ var reasonLabels = map[string]string{
 }
 
 type inboxModel struct {
-	deps  Deps
-	items []github.Notification // sorted by group, then newest first
+	deps   Deps
+	all    []github.Notification // sorted by group, then newest first
+	items  []github.Notification // the ones the filter shows, in the same order
+	filter listFilter
 	// cursor.pos indexes items; cursor.offset counts lines, group headers included.
 	cursor  listCursor
 	height  int // rows of the screen body, set by resize
@@ -117,10 +119,10 @@ func (m inboxModel) update(msg tea.Msg) (inboxModel, tea.Cmd) {
 		m.loading, m.err = false, msg.err
 		if msg.err != nil {
 			// With items on screen the panel keeps them, so the failure goes to the footer.
-			return m, refreshFailed("notifications", msg.err, len(m.items) > 0)
+			return m, refreshFailed("notifications", msg.err, len(m.all) > 0)
 		}
-		m.items = sortByGroup(msg.items)
-		m.cursor.clamp(len(m.items))
+		m.all = sortByGroup(msg.items)
+		m.applyFilter()
 		return m, nil
 	case threadActionMsg:
 		return m.applyThreadAction(msg)
@@ -134,19 +136,47 @@ func (m inboxModel) applyThreadAction(msg threadActionMsg) (inboxModel, tea.Cmd)
 	if msg.err != nil {
 		return m, errStatus(msg.err)
 	}
-	for i, n := range m.items {
+	for i, n := range m.all {
 		if n.ID != msg.id {
 			continue
 		}
+		status := "marked read"
 		if msg.done {
-			m.items = append(m.items[:i:i], m.items[i+1:]...)
-			m.cursor.clamp(len(m.items))
-			return m, infoStatus("marked done")
+			m.all = append(m.all[:i:i], m.all[i+1:]...)
+			status = "marked done"
+		} else {
+			m.all[i].Unread = false
 		}
-		m.items[i].Unread = false
-		return m, infoStatus("marked read")
+		m.applyFilter()
+		return m, infoStatus(status)
 	}
 	return m, nil
+}
+
+// setFilter narrows the list to the notifications matching query and selects the first.
+func (m inboxModel) setFilter(query string) inboxModel {
+	if query == m.filter.query {
+		return m
+	}
+	m.filter = newListFilter(query)
+	m.cursor = listCursor{}
+	m.applyFilter()
+	return m
+}
+
+// applyFilter recomputes the shown notifications from all of them.
+func (m *inboxModel) applyFilter() {
+	m.items = filterItems(m.all, m.filter, notificationFields)
+	m.cursor.clamp(len(m.items))
+}
+
+// notificationFields are the texts of a notification row the filter searches.
+func notificationFields(n github.Notification) []string {
+	number := ""
+	if n.Number > 0 {
+		number = fmt.Sprintf("#%d", n.Number)
+	}
+	return []string{n.Repo.String(), number, n.Title, label(groupOf(n.Reason)), n.Type}
 }
 
 func (m inboxModel) handleKey(key string) (inboxModel, tea.Cmd) {
@@ -186,31 +216,33 @@ func (m inboxModel) selected() (github.Notification, bool) {
 
 func (m inboxModel) Title() string {
 	unread := 0
-	for _, n := range m.items {
+	for _, n := range m.all {
 		if n.Unread {
 			unread++
 		}
 	}
-	return fmt.Sprintf("Inbox (%d unread)", unread)
+	return fmt.Sprintf("Inbox (%d unread)", unread) + m.filter.titleSuffix(len(m.items), len(m.all))
 }
 
 func (m inboxModel) Hints() []theme.Hint {
-	return []theme.Hint{{Key: "enter", Desc: "review"}, {Key: "d", Desc: "done"}, {Key: "r", Desc: "read"}, {Key: "o", Desc: "browser"}, {Key: "R", Desc: "refresh"}}
+	return []theme.Hint{{Key: "enter", Desc: "review"}, {Key: "d", Desc: "done"}, {Key: "r", Desc: "read"}, {Key: "o", Desc: "browser"}, filterHint, {Key: "R", Desc: "refresh"}}
 }
 
 // View draws the screen as one titled panel.
 func (m inboxModel) View(width, height int) string {
-	return theme.Panel(m.Title(), m.content(width-2, height-2), width, height, true)
+	return theme.Panel(theme.Sanitize(m.Title()), m.content(width-2, height-2), width, height, true)
 }
 
 func (m inboxModel) content(width, height int) string {
 	switch {
-	case m.loading && len(m.items) == 0:
+	case m.loading && len(m.all) == 0:
 		return emptyState("Loading notifications…")
-	case m.err != nil && len(m.items) == 0:
+	case m.err != nil && len(m.all) == 0:
 		return loadErrorState("notifications", m.err, "press R to retry")
-	case len(m.items) == 0:
+	case len(m.all) == 0:
 		return emptyState("Inbox zero. Nothing needs you right now.")
+	case len(m.items) == 0:
+		return m.filter.noMatches("notifications")
 	}
 	lines := m.renderLines(width)
 	start := m.windowStart(height) // the offset is kept in Update; this only guards a stale height

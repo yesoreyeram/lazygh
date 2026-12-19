@@ -11,7 +11,8 @@ import (
 )
 
 type prList struct {
-	items   []github.PullRequest
+	all     []github.PullRequest
+	items   []github.PullRequest // the ones the filter shows
 	cursor  listCursor
 	loading bool
 	loaded  bool
@@ -22,6 +23,8 @@ type prsModel struct {
 	deps  Deps
 	query github.PRQuery
 	lists map[github.PRQuery]*prList
+	// filter applies to both lists, so tab compares them under the same query.
+	filter listFilter
 	// publicOnly is set when the token lacks the repo scope: search then only finds pull
 	// requests in public repositories, and the list says so (SEC-FR-05).
 	publicOnly bool
@@ -92,10 +95,10 @@ func (m prsModel) update(msg tea.Msg) (prsModel, tea.Cmd) {
 		l := m.lists[msg.query]
 		l.loading, l.loaded, l.err = false, true, msg.err
 		if msg.err != nil {
-			return m, refreshFailed("pull requests", msg.err, len(l.items) > 0)
+			return m, refreshFailed("pull requests", msg.err, len(l.all) > 0)
 		}
-		l.items = msg.items
-		l.cursor.clamp(len(l.items))
+		l.all = msg.items
+		l.applyFilter(m.filter)
 		return m, nil
 	case tea.KeyPressMsg:
 		return m.handleKey(msg.String())
@@ -132,6 +135,34 @@ func (m prsModel) handleKey(key string) (prsModel, tea.Cmd) {
 	return m, nil
 }
 
+// setFilter narrows both lists to the pull requests matching query and selects their first.
+func (m prsModel) setFilter(query string) prsModel {
+	if query == m.filter.query {
+		return m
+	}
+	m.filter = newListFilter(query)
+	for _, l := range m.lists {
+		l.cursor = listCursor{}
+		l.applyFilter(m.filter)
+	}
+	return m
+}
+
+// applyFilter recomputes the shown pull requests from all of them.
+func (l *prList) applyFilter(f listFilter) {
+	l.items = filterItems(l.all, f, prFields)
+	l.cursor.clamp(len(l.items))
+}
+
+// prFields are the texts of a pull request row the filter searches.
+func prFields(pr github.PullRequest) []string {
+	fields := []string{pr.Repo.String(), fmt.Sprintf("#%d", pr.Number), pr.Title, pr.Author}
+	if pr.Draft {
+		fields = append(fields, "draft")
+	}
+	return fields
+}
+
 // selected returns the pull request under the cursor in the current list.
 func (m prsModel) selected() (github.PullRequest, bool) {
 	l := m.lists[m.query]
@@ -142,20 +173,21 @@ func (m prsModel) selected() (github.PullRequest, bool) {
 }
 
 func (m prsModel) Title() string {
-	n := len(m.lists[m.query].items)
+	l := m.lists[m.query]
+	which := "review requested"
 	if m.query == github.PRAuthored {
-		return fmt.Sprintf("Pull requests · authored by you (%d)", n)
+		which = "authored by you"
 	}
-	return fmt.Sprintf("Pull requests · review requested (%d)", n)
+	return fmt.Sprintf("Pull requests · %s (%d)", which, len(l.all)) + m.filter.titleSuffix(len(l.items), len(l.all))
 }
 
 func (m prsModel) Hints() []theme.Hint {
-	return []theme.Hint{{Key: "enter", Desc: "review"}, {Key: "tab", Desc: "requested/authored"}, {Key: "o", Desc: "browser"}, {Key: "R", Desc: "refresh"}}
+	return []theme.Hint{{Key: "enter", Desc: "review"}, {Key: "tab", Desc: "requested/authored"}, {Key: "o", Desc: "browser"}, filterHint, {Key: "R", Desc: "refresh"}}
 }
 
 // View draws the screen as one titled panel.
 func (m prsModel) View(width, height int) string {
-	return theme.Panel(m.Title(), m.content(width-2, height-2), width, height, true)
+	return theme.Panel(theme.Sanitize(m.Title()), m.content(width-2, height-2), width, height, true)
 }
 
 func (m prsModel) content(width, height int) string {
@@ -171,13 +203,15 @@ func (m prsModel) listContent(width, height int) string {
 	switch {
 	case !l.loaded && l.err == nil:
 		return emptyState("Loading pull requests…")
-	case l.err != nil && len(l.items) == 0:
+	case l.err != nil && len(l.all) == 0:
 		return loadErrorState("pull requests", l.err, "press R to retry")
-	case len(l.items) == 0:
+	case len(l.all) == 0:
 		if m.query == github.PRAuthored {
 			return emptyState("You have no open pull requests.")
 		}
 		return emptyState("No reviews waiting on you.")
+	case len(l.items) == 0:
+		return m.filter.noMatches("pull requests")
 	}
 	widths := []int{26, 7, 0, 14, 5}
 	header := " " + theme.Muted.Render(columns(width-2, []string{"REPO", "#", "TITLE", "AUTHOR", "AGE"}, widths))

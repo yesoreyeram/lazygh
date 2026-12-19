@@ -46,12 +46,17 @@ internal/auth         token resolution and the redacting Token type
   so stale ticks and replies are dropped and only one chain runs; the app drops ticks once the
   log screen is left. A 404 for a running job means GitHub hasn't published the log yet. Logs
   are parsed inside the load command and capped at `joblog.MaxLines`.
-- **Every refresh has a generation.** The runs list and the log number their requests; a reply
+- **Every refresh has a generation.** The runs list, the jobs screen and the log number their requests; a reply
   to a superseded request is dropped, and a manual `R` also cancels the waiting poll tick. A
   PR's runs poll every 15 s while one is queued or in progress, only while the list is on
   screen; returning from a run's jobs refreshes once. A log 404 for a job that was running when
   the request started is "not published yet" even if the job completed meanwhile, so one more
   check runs before it is reported.
+- **Filters are views, not fetches.** `/` (TUI-FR-05) is edited in the app's footer and pushed
+  to the screen's `setFilter`; each list model keeps every row it loaded (`all`) and derives the
+  shown rows (`items`) from it, so loads, polls and actions update `all` and re-apply the filter,
+  and decisions about the whole list (is a run still live, how many failed) look at `all`.
+  Matching runs on sanitised, lower-cased text, so escape sequences can't make a row match.
 - **Bodiless answers aren't decoded.** Requests without a response target (re-runs answer
   `201` with no body, mark-read `205`) only drain the body; go-gh would fail to decode it.
 - **Hidden characters are made visible.** `theme.Sanitize` also replaces bidirectional controls

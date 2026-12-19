@@ -44,7 +44,9 @@ type runsModel struct {
 	visit   int64 // which opening of a runs list this is
 	pollGen int   // the poll tick that counts; older ticks are ignored
 	loadGen int   // the request whose reply counts; replies to superseded ones are dropped
-	items   []github.WorkflowRun
+	all     []github.WorkflowRun
+	items   []github.WorkflowRun // the ones the filter shows
+	filter  listFilter
 	cursor  listCursor
 	height  int // rows of the screen body, set by resize
 	prompt  rerunPrompt
@@ -83,7 +85,7 @@ func (m runsModel) live() bool {
 	if m.target.pr == 0 {
 		return false
 	}
-	for _, run := range m.items {
+	for _, run := range m.all {
 		if run.Status != github.RunCompleted {
 			return true
 		}
@@ -131,14 +133,14 @@ func (m runsModel) update(msg tea.Msg) (runsModel, tea.Cmd) {
 // the next refresh while a pull request's run is still queued or in progress. A failed
 // refresh keeps the list and keeps polling, so a network blip doesn't stop following.
 func (m runsModel) applyLoaded(msg runsLoadedMsg) (runsModel, tea.Cmd) {
-	wasLive, hadItems := m.live(), len(m.items) > 0
+	wasLive, hadItems := m.live(), len(m.all) > 0
 	m.loading, m.loaded, m.err = false, true, msg.err
 	var cmds []tea.Cmd
 	if msg.err != nil {
 		cmds = append(cmds, refreshFailed("workflow runs", msg.err, hadItems))
 	} else {
-		m.target, m.items = msg.target, msg.items
-		m.cursor.clamp(len(m.items))
+		m.target, m.all = msg.target, msg.items
+		m.applyFilter()
 		if wasLive && !m.live() {
 			cmds = append(cmds, infoStatus(m.completedSummary()))
 		}
@@ -153,7 +155,7 @@ func (m runsModel) applyLoaded(msg runsLoadedMsg) (runsModel, tea.Cmd) {
 // completedSummary says that every run finished and how many of them failed.
 func (m runsModel) completedSummary() string {
 	failed := 0
-	for _, run := range m.items {
+	for _, run := range m.all {
 		if isFailure(run.Status, run.Conclusion) {
 			failed++
 		}
@@ -220,6 +222,29 @@ func (m runsModel) handleKey(key string) (runsModel, tea.Cmd) {
 	return m, nil
 }
 
+// setFilter narrows the list to the runs matching query and selects the first.
+func (m runsModel) setFilter(query string) runsModel {
+	if query == m.filter.query {
+		return m
+	}
+	m.filter = newListFilter(query)
+	m.cursor = listCursor{}
+	m.applyFilter()
+	return m
+}
+
+// applyFilter recomputes the shown runs from all of them.
+func (m *runsModel) applyFilter() {
+	m.items = filterItems(m.all, m.filter, runFields)
+	m.cursor.clamp(len(m.items))
+}
+
+// runFields are the texts of a run row the filter searches, its state word included.
+func runFields(run github.WorkflowRun) []string {
+	_, word, _ := runState(run)
+	return []string{word, run.Workflow, fmt.Sprintf("#%d", run.Number), run.Title, run.Branch, run.Event}
+}
+
 // askRerun opens the re-run prompt for the selected run once it has completed (ACT-FR-04).
 func (m runsModel) askRerun() (runsModel, tea.Cmd) {
 	run, ok := m.selected()
@@ -245,7 +270,7 @@ func (m runsModel) Title() string {
 	if m.target.headSHA != "" {
 		title += " @" + shortSHA(m.target.headSHA)
 	}
-	title = fmt.Sprintf("%s (%d)", title, len(m.items))
+	title = fmt.Sprintf("%s (%d)", title, len(m.all)) + m.filter.titleSuffix(len(m.items), len(m.all))
 	if m.live() {
 		title += fmt.Sprintf(" · ● live, refreshing every %s", runsPollInterval)
 	}
@@ -256,7 +281,7 @@ func (m runsModel) Hints() []theme.Hint {
 	if m.prompt.active() {
 		return m.prompt.Hints()
 	}
-	return []theme.Hint{{Key: "enter", Desc: "jobs"}, {Key: "r", Desc: "re-run"}, {Key: "o", Desc: "browser"}, {Key: "R", Desc: "refresh"}, {Key: "esc", Desc: "back"}}
+	return []theme.Hint{{Key: "enter", Desc: "jobs"}, {Key: "r", Desc: "re-run"}, {Key: "o", Desc: "browser"}, {Key: "R", Desc: "refresh"}, {Key: "esc", Desc: "back"}, filterHint}
 }
 
 // View draws the screen as one titled panel.
@@ -268,13 +293,15 @@ func (m runsModel) content(width, height int) string {
 	switch {
 	case !m.loaded && m.err == nil:
 		return emptyState("Loading workflow runs…")
-	case m.err != nil && len(m.items) == 0:
+	case m.err != nil && len(m.all) == 0:
 		return loadErrorState("workflow runs", m.err, "press R to retry")
-	case len(m.items) == 0:
+	case len(m.all) == 0:
 		if m.target.pr > 0 {
 			return emptyState("No workflow runs for this pull request's head commit.")
 		}
 		return emptyState("No workflow runs in this repository.")
+	case len(m.items) == 0:
+		return m.filter.noMatches("workflow runs")
 	}
 	titles, widths := runColumns(width - 2)
 	lines := []string{" " + theme.Muted.Render(columns(width-2, titles, widths))}

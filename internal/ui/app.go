@@ -53,6 +53,8 @@ type App struct {
 
 	commandMode bool
 	command     textinput.Model
+	filterMode  bool
+	filterInput textinput.Model
 	showHelp    bool
 	status      string
 	statusErr   bool
@@ -64,12 +66,17 @@ func New(deps Deps, version string) App {
 	cmd.Prompt = ":"
 	cmd.Placeholder = "inbox, prs, runs [owner/repo], quit"
 	cmd.CharLimit = 160
+	filter := textinput.New()
+	filter.Prompt = "/"
+	filter.Placeholder = "words that must all appear in a row"
+	filter.CharLimit = 100
 	a := App{
-		deps:    deps,
-		version: version,
-		width:   100,
-		height:  30,
-		command: cmd,
+		deps:        deps,
+		version:     version,
+		width:       100,
+		height:      30,
+		command:     cmd,
+		filterInput: filter,
 	}
 	a.inbox = newInbox(deps).resize(a.bodyHeight())
 	a.prs = newPRs(deps).resize(a.bodyHeight())
@@ -95,6 +102,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		a.width, a.height = msg.Width, msg.Height
 		a.command.SetWidth(max(a.width-14, 10))
+		a.filterInput.SetWidth(max(a.width-14, 10))
 		if a.hasReview {
 			a.review = a.review.resize(a.width, a.bodyHeight())
 		}
@@ -172,12 +180,21 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // them), and review results to the open review.
 func (a App) routeOther(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
+	_, isPaste := msg.(tea.PasteMsg)
 	if a.commandMode {
 		var cmd tea.Cmd
 		a.command, cmd = a.command.Update(msg)
 		cmds = append(cmds, cmd)
-		if _, isPaste := msg.(tea.PasteMsg); isPaste {
+		if isPaste {
 			return a, cmd
+		}
+	}
+	if a.filterMode {
+		var cmd tea.Cmd
+		a.filterInput, cmd = a.filterInput.Update(msg)
+		cmds = append(cmds, cmd)
+		if isPaste {
+			return a.setScreenFilter(a.filterInput.Value()), cmd
 		}
 	}
 	if a.hasReview {
@@ -222,6 +239,9 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if a.commandMode {
 		return a.updateCommand(msg)
 	}
+	if a.filterMode {
+		return a.updateFilter(msg)
+	}
 	if a.capturesInput() {
 		return a.updateScreen(msg)
 	}
@@ -239,6 +259,10 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "?":
 		a.showHelp = true
 		return a, nil
+	case "/":
+		if a.filterable() {
+			return a.openFilter()
+		}
 	case "q":
 		if a.screen == screenReview {
 			break
@@ -249,6 +273,9 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return a, tea.Quit
 	case "esc":
+		if a.screenFilter().active() {
+			return a.setScreenFilter(""), nil // esc clears a filter before it goes back
+		}
 		switch a.screen {
 		case screenRuns:
 			return a.leaveRuns(), nil
@@ -340,6 +367,73 @@ func (a App) leaveRuns() App {
 		a.screen = screenInbox
 	}
 	return a
+}
+
+// filterable reports whether the current screen is a list that `/` filters (TUI-FR-05).
+func (a App) filterable() bool {
+	switch a.screen {
+	case screenInbox, screenPRs, screenRuns, screenJobs:
+		return true
+	}
+	return false
+}
+
+// screenFilter is the filter of the current screen; screens without one have none active.
+func (a App) screenFilter() listFilter {
+	switch a.screen {
+	case screenInbox:
+		return a.inbox.filter
+	case screenPRs:
+		return a.prs.filter
+	case screenRuns:
+		return a.runs.filter
+	case screenJobs:
+		return a.jobs.filter
+	}
+	return listFilter{}
+}
+
+// setScreenFilter narrows the current list to the rows matching query.
+func (a App) setScreenFilter(query string) App {
+	switch a.screen {
+	case screenInbox:
+		a.inbox = a.inbox.setFilter(query)
+	case screenPRs:
+		a.prs = a.prs.setFilter(query)
+	case screenRuns:
+		a.runs = a.runs.setFilter(query)
+	case screenJobs:
+		a.jobs = a.jobs.setFilter(query)
+	}
+	return a
+}
+
+// openFilter puts the filter field in the footer, holding the current query to edit.
+func (a App) openFilter() (tea.Model, tea.Cmd) {
+	a.filterMode = true
+	a.filterInput.SetValue(a.screenFilter().query)
+	a.filterInput.CursorEnd()
+	return a, a.filterInput.Focus()
+}
+
+// updateFilter narrows the list as the query is typed: enter keeps the filter, esc clears it.
+func (a App) updateFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		a.filterMode = false
+		a.filterInput.Blur()
+		return a.setScreenFilter(""), nil
+	case "enter":
+		a.filterMode = false
+		a.filterInput.Blur()
+		if !a.screenFilter().active() {
+			a = a.setScreenFilter("") // a query of only spaces is no filter
+		}
+		return a, nil
+	}
+	var cmd tea.Cmd
+	a.filterInput, cmd = a.filterInput.Update(msg)
+	return a.setScreenFilter(a.filterInput.Value()), cmd
 }
 
 func (a App) updateCommand(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -518,6 +612,9 @@ func (a App) headerLine() string {
 }
 
 func (a App) hintsLine() string {
+	if a.filterMode {
+		return " " + theme.Hints([]theme.Hint{{Key: "enter", Desc: "keep filter"}, {Key: "esc", Desc: "clear filter"}}, a.width-1)
+	}
 	hints := a.currentHints()
 	if !a.capturesInput() {
 		hints = append(append([]theme.Hint{}, hints...), globalHints...)
@@ -533,6 +630,9 @@ func (a App) footerLine() string {
 	if a.commandMode {
 		mode, style = "COMMAND", theme.Accent
 	}
+	if a.filterMode {
+		mode, style = "FILTER", theme.Accent
+	}
 	prompt, prompting := a.activePrompt()
 	if prompting {
 		mode, style = "CONFIRM", theme.Key
@@ -540,6 +640,9 @@ func (a App) footerLine() string {
 	left := theme.Badge(mode, style) + " "
 	if a.commandMode {
 		return left + a.command.View()
+	}
+	if a.filterMode {
+		return left + a.filterInput.View()
 	}
 	if prompting {
 		left += theme.Bold.Render(prompt.Question())
@@ -594,7 +697,8 @@ func (a App) helpView(height int) string {
 	}
 	lines = append(lines, "", " "+theme.Bold.Render("Everywhere"), "")
 	for _, h := range []theme.Hint{
-		{Key: ":inbox", Desc: "notifications"}, {Key: ":prs", Desc: "pull requests"}, {Key: ":runs", Desc: "workflow runs of the selection or owner/repo"}, {Key: "j/k ↑/↓", Desc: "move"}, {Key: "g/G", Desc: "top/bottom"},
+		{Key: ":inbox", Desc: "notifications"}, {Key: ":prs", Desc: "pull requests"}, {Key: ":runs", Desc: "workflow runs of the selection or owner/repo"},
+		{Key: "/", Desc: "filter lists; esc clears"}, {Key: "j/k ↑/↓", Desc: "move"}, {Key: "g/G", Desc: "top/bottom"},
 		{Key: "ctrl+d/u", Desc: "half page"}, {Key: "esc", Desc: "back"}, {Key: "?", Desc: "close help"}, {Key: "q", Desc: "quit"}, {Key: "ctrl+c", Desc: "exit"},
 	} {
 		lines = append(lines, "   "+theme.Pad(theme.Key.Render(h.Key), 10)+theme.Text.Render(h.Desc))

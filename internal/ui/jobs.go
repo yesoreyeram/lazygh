@@ -12,10 +12,12 @@ import (
 	"github.com/yesoreyeram/lazygh/internal/ui/theme"
 )
 
-// jobRow is one line of the jobs tree: a job (step < 0) or one of its steps.
+// jobRow is one line of the jobs tree: a job (step < 0) or one of its steps. last marks the
+// final step shown under its job, which may not be the job's last when a filter hides some.
 type jobRow struct {
 	job  int
 	step int
+	last bool
 }
 
 func (r jobRow) isJob() bool { return r.step < 0 }
@@ -33,6 +35,7 @@ type jobsModel struct {
 	loadGen int   // the request whose reply counts; replies to superseded ones are dropped
 	jobs    []github.WorkflowJob
 	rows    []jobRow
+	filter  listFilter
 	cursor  listCursor
 	height  int // rows of the screen body, set by resize
 	prompt  rerunPrompt
@@ -103,7 +106,7 @@ func (m jobsModel) applyLoaded(msg jobsLoadedMsg) jobsModel {
 	}
 	firstLoad := !m.loaded
 	m.loaded = true
-	m.jobs, m.rows = msg.jobs, flattenJobs(msg.jobs)
+	m.jobs, m.rows = msg.jobs, flattenJobs(msg.jobs, m.filter)
 	if firstLoad {
 		if i, ok := m.nextFailure(-1, 1); ok {
 			m.cursor.pos = i
@@ -113,15 +116,45 @@ func (m jobsModel) applyLoaded(msg jobsLoadedMsg) jobsModel {
 	return m
 }
 
-func flattenJobs(jobs []github.WorkflowJob) []jobRow {
+// flattenJobs lays the jobs out as rows, each job followed by its steps. Under a filter a
+// matching job keeps all its steps, and another job is shown only with its matching steps.
+func flattenJobs(jobs []github.WorkflowJob, f listFilter) []jobRow {
 	var rows []jobRow
 	for j, job := range jobs {
-		rows = append(rows, jobRow{job: j, step: -1})
-		for s := range job.Steps {
-			rows = append(rows, jobRow{job: j, step: s})
+		jobMatches := f.matches(jobFields(job.Name, job.Status, job.Conclusion)...)
+		var steps []jobRow
+		for s, step := range job.Steps {
+			if jobMatches || f.matches(jobFields(step.Name, step.Status, step.Conclusion)...) {
+				steps = append(steps, jobRow{job: j, step: s})
+			}
 		}
+		if !jobMatches && len(steps) == 0 {
+			continue
+		}
+		if len(steps) > 0 {
+			steps[len(steps)-1].last = true
+		}
+		rows = append(append(rows, jobRow{job: j, step: -1}), steps...)
 	}
 	return rows
+}
+
+// jobFields are the texts of a job or step row the filter searches: its name and state word.
+func jobFields(name string, status github.RunStatus, conclusion github.RunConclusion) []string {
+	_, word, _ := statusState(status, conclusion)
+	return []string{name, word}
+}
+
+// setFilter narrows the tree to the jobs and steps matching query and selects the first row.
+func (m jobsModel) setFilter(query string) jobsModel {
+	if query == m.filter.query {
+		return m
+	}
+	m.filter = newListFilter(query)
+	m.cursor = listCursor{}
+	m.rows = flattenJobs(m.jobs, m.filter)
+	m.cursor.clamp(len(m.rows))
+	return m
 }
 
 // refresh reloads the jobs, keeping them on screen meanwhile. It supersedes any request still
@@ -186,9 +219,17 @@ func (m jobsModel) askRerun() (jobsModel, tea.Cmd) {
 		}
 		failed = failed || rerunsFailed(job.Conclusion)
 	}
-	job := m.jobs[m.rows[m.cursor.pos].job]
-	m.prompt = newRerunPrompt(m.run, failed, &job)
+	m.prompt = newRerunPrompt(m.run, failed, m.selectedJob())
 	return m, nil
+}
+
+// selectedJob is the job of the selected row, or nil when a filter hides every row.
+func (m jobsModel) selectedJob() *github.WorkflowJob {
+	if len(m.rows) == 0 {
+		return nil
+	}
+	job := m.jobs[m.rows[m.cursor.pos].job]
+	return &job
 }
 
 func (m jobsModel) jumpToFailure(forward bool) (jobsModel, tea.Cmd) {
@@ -249,7 +290,19 @@ func (m jobsModel) selectedURL() (string, bool) {
 }
 
 func (m jobsModel) Title() string {
-	return fmt.Sprintf("Jobs · %s · %s (%d)", m.runLabel(), m.run.Repo, len(m.jobs))
+	title := fmt.Sprintf("Jobs · %s · %s (%d)", m.runLabel(), m.run.Repo, len(m.jobs))
+	return title + m.filter.titleSuffix(m.shownJobs(), len(m.jobs))
+}
+
+// shownJobs counts the jobs the filter leaves in the tree.
+func (m jobsModel) shownJobs() int {
+	n := 0
+	for _, r := range m.rows {
+		if r.isJob() {
+			n++
+		}
+	}
+	return n
 }
 
 // runLabel names the run, e.g. "CI #42".
@@ -263,7 +316,7 @@ func (m jobsModel) Hints() []theme.Hint {
 	}
 	return []theme.Hint{
 		{Key: "enter", Desc: "log"}, {Key: "f/F", Desc: "next/prev failure"}, {Key: "r", Desc: "re-run"}, {Key: "o", Desc: "browser"},
-		{Key: "R", Desc: "refresh"}, {Key: "esc", Desc: "runs"},
+		{Key: "R", Desc: "refresh"}, {Key: "esc", Desc: "runs"}, filterHint,
 	}
 }
 
@@ -276,10 +329,12 @@ func (m jobsModel) content(width, height int) string {
 	switch {
 	case !m.loaded && m.err == nil:
 		return emptyState("Loading jobs…")
-	case m.err != nil && len(m.rows) == 0:
+	case m.err != nil && len(m.jobs) == 0:
 		return loadErrorState("jobs", m.err, "press R to retry")
-	case len(m.rows) == 0:
+	case len(m.jobs) == 0:
 		return emptyState("No jobs yet: the run hasn't started.")
+	case len(m.rows) == 0:
+		return m.filter.noMatches("jobs or steps")
 	}
 	titles, widths := []string{"STATE", "JOB / STEP", "DURATION"}, []int{11, 0, 8}
 	lines := []string{" " + theme.Muted.Render(columns(width-2, titles, widths))}
@@ -308,7 +363,7 @@ func (m jobsModel) rowCells(r jobRow) []string {
 	step := job.Steps[r.step]
 	glyph, word, style := statusState(step.Status, step.Conclusion)
 	branch := "├ "
-	if r.step == len(job.Steps)-1 {
+	if r.last {
 		branch = "└ "
 	}
 	name := theme.Muted.Render(fmt.Sprintf("%s%d ", branch, step.Number)) + theme.Sanitize(step.Name)

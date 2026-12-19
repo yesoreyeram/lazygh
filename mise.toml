@@ -70,6 +70,7 @@ run = [
   "go test -run='^$' -fuzz=FuzzSanitize -fuzztime=${FUZZTIME:-30s} ./internal/ui/theme",
   "go test -run='^$' -fuzz=FuzzParse -fuzztime=${FUZZTIME:-30s} ./internal/joblog",
   "go test -run='^$' -fuzz=FuzzEditorRoundTrip -fuzztime=${FUZZTIME:-30s} ./internal/ui",
+  "go test -run='^$' -fuzz=FuzzListFilter -fuzztime=${FUZZTIME:-30s} ./internal/ui",
 ]
 
 # ---------- security ----------

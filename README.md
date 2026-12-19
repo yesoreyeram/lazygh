@@ -40,6 +40,10 @@ notifications, so use `gh auth login` or a classic token. For GitHub Enterprise 
 
 Everywhere: `:` command bar · `?` help · `esc` back · `q` quit · `ctrl+c` exit.
 
+Lists (inbox, pull requests, runs, jobs): `/` filters as you type — every word must appear in a
+row, case ignored · `enter` keeps the filter · `esc` clears it (a filtered list clears before it
+goes back).
+
 ## Development
 
 See [docs/development.md](docs/development.md), [docs/architecture.md](docs/architecture.md) and
