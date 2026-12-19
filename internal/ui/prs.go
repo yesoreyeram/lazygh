@@ -16,6 +16,7 @@ type prList struct {
 	cursor  listCursor
 	loading bool
 	loaded  bool
+	loadGen int // the request whose reply counts; replies to superseded ones are dropped
 	err     error
 }
 
@@ -39,14 +40,19 @@ func newPRs(deps Deps) prsModel {
 	}
 }
 
+// load fetches list q again, superseding any request of that list still on its way, so an
+// older answer (say, from before a review was submitted) can't replace a newer one. The lists
+// are shared pointers, so the generation persists in the model.
 func (m prsModel) load(q github.PRQuery) tea.Cmd {
-	m.lists[q].loading = true
-	deps := m.deps
+	l := m.lists[q]
+	l.loading = true
+	l.loadGen++
+	deps, msg := m.deps, prsLoadedMsg{query: q, gen: l.loadGen}
 	return func() tea.Msg {
 		ctx, cancel := deps.ctx()
 		defer cancel()
-		items, err := deps.Client.PullRequests(ctx, q)
-		return prsLoadedMsg{query: q, items: items, err: err}
+		msg.items, msg.err = deps.Client.PullRequests(ctx, q)
+		return msg
 	}
 }
 
@@ -93,6 +99,9 @@ func (m prsModel) update(msg tea.Msg) (prsModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case prsLoadedMsg:
 		l := m.lists[msg.query]
+		if msg.gen != l.loadGen {
+			return m, nil // a reply to a superseded request
+		}
 		l.loading, l.loaded, l.err = false, true, msg.err
 		if msg.err != nil {
 			return m, refreshFailed("pull requests", msg.err, len(l.all) > 0)

@@ -27,14 +27,14 @@ func ParseHost(raw string) (string, error) {
 		return "", nil
 	}
 	if i := strings.IndexAny(h, "@?#\\"); i >= 0 {
-		return "", invalidHost(raw, fmt.Sprintf("%q is not allowed in a host", h[i]))
+		return "", invalidHost(fmt.Sprintf("%q is not allowed in a host", h[i]))
 	}
 	u, err := url.Parse(withScheme(strings.ToLower(h)))
 	if err != nil {
-		return "", invalidHost(raw, "not a hostname")
+		return "", invalidHost("not a hostname")
 	}
 	if err := checkAuthority(u); err != nil {
-		return "", invalidHost(raw, err.Error())
+		return "", invalidHost(err.Error())
 	}
 	return u.Host, nil
 }
@@ -69,7 +69,7 @@ func checkHostname(name string) error {
 	}
 	for label := range strings.SplitSeq(name, ".") {
 		if !validLabel(label) {
-			return fmt.Errorf("bad hostname label %q", label)
+			return errors.New("a hostname label is empty, too long or has characters other than letters, digits and hyphens")
 		}
 	}
 	return nil
@@ -99,11 +99,14 @@ func checkPort(port, hostport string) error {
 	}
 	n, err := strconv.Atoi(port)
 	if err != nil || n < 1 || n > 65535 || strings.HasPrefix(port, "0") {
-		return fmt.Errorf("bad port %q", port)
+		return errors.New("the port is not a number from 1 to 65535")
 	}
 	return nil
 }
 
-func invalidHost(raw, reason string) error {
-	return fmt.Errorf("%w %q: %s", ErrInvalidHost, raw, reason)
+// invalidHost reports why a host was refused without repeating it: a mistyped host can hold
+// credentials (user:token@host, ?access_token=…), and the error is printed at startup.
+// Reasons only name a fixed rule or a single refused character.
+func invalidHost(reason string) error {
+	return fmt.Errorf("%w: %s", ErrInvalidHost, reason)
 }

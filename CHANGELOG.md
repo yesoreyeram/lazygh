@@ -50,6 +50,12 @@ All notable changes to this project are documented here. The format follows
 - The SHA-pinning check parses the workflow YAML instead of matching lines, so quoted or escaped
   `uses` keys, flow mappings, aliases, merge keys and complex keys can no longer hide an
   unpinned action (SEC-NFR-06).
+- An invalid `--host`, `GH_HOST` or gh default host is refused without repeating its value,
+  so credentials typed into it (`user:token@host`, `?access_token=…`) aren't printed (SEC-FR-08).
+- Refreshing a pull request list twice, or right after submitting a review, no longer lets the
+  older search answer put back a pull request the newer one dropped (PR-FR-01).
+- With a jobs filter that hides a failed job's failing step, `f`/`F` stop on the failed job
+  instead of reporting that nothing failed (TUI-FR-05).
 - Marking a notification done or read while the inbox is refreshing no longer lets the
   refresh's older answer bring the thread back or mark it unread again (INBOX-FR-02).
 - A job that completes before GitHub publishes its log no longer leaves the log screen claiming

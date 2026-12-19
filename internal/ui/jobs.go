@@ -246,33 +246,43 @@ func (m jobsModel) jumpToFailure(forward bool) (jobsModel, tea.Cmd) {
 }
 
 // nextFailure finds the failed row after from in direction dir, wrapping around. A failed job
-// whose steps carry the failure is skipped so the cursor lands on the step that failed.
+// whose shown steps carry the failure is skipped so the cursor lands on the step that failed.
 func (m jobsModel) nextFailure(from, dir int) (int, bool) {
 	n := len(m.rows)
 	for k := 1; k <= n; k++ {
 		i := ((from+dir*k)%n + n) % n
-		if m.isFailedTarget(m.rows[i]) {
+		if m.isFailedTarget(i) {
 			return i, true
 		}
 	}
 	return 0, false
 }
 
-func (m jobsModel) isFailedTarget(r jobRow) bool {
-	job := m.jobs[r.job]
+// isFailedTarget reports whether row i is where f/F stops: a failed step, or a failed job
+// none of whose rows below it (the steps a filter leaves) failed.
+func (m jobsModel) isFailedTarget(i int) bool {
+	r := m.rows[i]
 	if !r.isJob() {
-		step := job.Steps[r.step]
-		return isFailure(step.Status, step.Conclusion)
+		return m.stepFailed(r)
 	}
+	job := m.jobs[r.job]
 	if !isFailure(job.Status, job.Conclusion) {
 		return false
 	}
-	for _, s := range job.Steps {
-		if isFailure(s.Status, s.Conclusion) {
+	for _, below := range m.rows[i+1:] {
+		if below.isJob() {
+			break
+		}
+		if m.stepFailed(below) {
 			return false
 		}
 	}
 	return true
+}
+
+func (m jobsModel) stepFailed(r jobRow) bool {
+	step := m.jobs[r.job].Steps[r.step]
+	return isFailure(step.Status, step.Conclusion)
 }
 
 // selectedURL is the browser URL of the selected job, at the selected step.

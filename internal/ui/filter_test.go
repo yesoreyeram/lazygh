@@ -296,3 +296,17 @@ func FuzzListFilter(f *testing.F) {
 		newListFilter(field).matches(shown, field) // must not panic
 	})
 }
+
+func TestJobsFilterFailureJumpsToAFailedJobWhoseFailedStepIsHidden(t *testing.T) {
+	h := openJobs(t, jobsFake())
+	h.filter("coverage") // keeps the failed job "test", hides its failed step "Run tests"
+	h.key("enter")
+	h.key("G")
+	h.key("f")
+	if got := h.app.(App).jobs.cursor.pos; got != 0 {
+		t.Errorf("f moved to row %d, want 0 (the failed job)", got)
+	}
+	if strings.Contains(h.view(), "no failed jobs or steps") {
+		t.Error("f reported no failures while a failed job is shown")
+	}
+}

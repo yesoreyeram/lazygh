@@ -146,6 +146,33 @@ func TestParseHost(t *testing.T) {
 	}
 }
 
+func TestParseHostErrorsDontRepeatTheHost(t *testing.T) {
+	const secret = "ghp_dummy0000000000000000000000000000"
+	for _, in := range []string{
+		"https://user:" + secret + "@ghe.example.com",
+		"ghe.example.com?access_token=" + secret,
+		"ghe.example.com#" + secret,
+		secret + ".example.com",
+		"ghe.example.com:" + secret,
+		"https://" + secret + ":x@ghe.example.com",
+	} {
+		_, err := ParseHost(in)
+		if !errors.Is(err, ErrInvalidHost) {
+			t.Fatalf("ParseHost(%q) error = %v, want ErrInvalidHost", in, err)
+		}
+		if strings.Contains(err.Error(), "dummy") || strings.Contains(err.Error(), "ghp_") {
+			t.Errorf("ParseHost(%q) error repeats the credential: %v", in, err)
+		}
+	}
+	r := Resolver{
+		Getenv:        func(k string) string { return map[string]string{"GH_HOST": "ghe.example.com?token=" + secret}[k] },
+		GHDefaultHost: func() (string, string) { return "", "" },
+	}
+	if _, err := r.Host(""); err == nil || strings.Contains(err.Error(), "dummy") {
+		t.Errorf("Host() error = %v, want one that names GH_HOST without the value", err)
+	}
+}
+
 // FuzzParseHost checks that an accepted host is canonical, stable and only made of hostname
 // characters, so nothing accepted can carry userinfo, a path or a query into the API URL.
 func FuzzParseHost(f *testing.F) {

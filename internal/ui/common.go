@@ -125,6 +125,7 @@ type threadActionMsg struct {
 
 type prsLoadedMsg struct {
 	query github.PRQuery
+	gen   int // the request of that list this replies to
 	items []github.PullRequest
 	err   error
 }

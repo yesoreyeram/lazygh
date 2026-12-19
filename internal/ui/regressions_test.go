@@ -246,3 +246,20 @@ func TestInboxDropsSupersededRefresh(t *testing.T) {
 	h.send(inboxLoadedMsg{gen: gen - 1, items: nil})
 	h.assertView("Inbox (2 unread)", "Mentioned here")
 }
+
+// A slower reply to an earlier search can't put back a pull request a newer search dropped,
+// such as one just reviewed.
+func TestPRListsDropSupersededReplies(t *testing.T) {
+	f := sampleFake()
+	h := newHarness(t, f)
+	h.command("prs")
+	stale := h.app.(App).prs.lists[github.PRReviewRequested].loadGen
+	f.ReviewQueue = nil // reviewed meanwhile
+	h.key("R")
+	h.assertView("review requested (0)", "No reviews waiting on you.")
+	h.send(prsLoadedMsg{query: github.PRReviewRequested, gen: stale, items: sampleFake().ReviewQueue})
+	h.assertView("review requested (0)")
+	if strings.Contains(h.view(), "Fix panel render") {
+		t.Error("a superseded reply put the reviewed pull request back")
+	}
+}
