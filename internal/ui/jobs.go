@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -19,11 +20,17 @@ type jobRow struct {
 
 func (r jobRow) isJob() bool { return r.step < 0 }
 
+// jobsVisits numbers the times a jobs screen is opened, so replies meant for an earlier visit
+// of the same run are told apart from the current one.
+var jobsVisits atomic.Int64
+
 // jobsModel shows the jobs of a workflow run with their steps, state and duration, and jumps
 // between failures (ACT-FR-02).
 type jobsModel struct {
 	deps    Deps
 	run     github.WorkflowRun
+	visit   int64 // which opening of a jobs screen this is
+	loadGen int   // the request whose reply counts; replies to superseded ones are dropped
 	jobs    []github.WorkflowJob
 	rows    []jobRow
 	cursor  listCursor
@@ -35,16 +42,18 @@ type jobsModel struct {
 }
 
 func newJobs(deps Deps, run github.WorkflowRun) jobsModel {
-	return jobsModel{deps: deps, run: run, loading: true}
+	return jobsModel{deps: deps, run: run, visit: jobsVisits.Add(1), loading: true}
 }
 
+// load fetches the jobs; only the reply to the latest request of this visit is applied.
 func (m jobsModel) load() tea.Cmd {
 	deps, run := m.deps, m.run
+	msg := jobsLoadedMsg{visit: m.visit, gen: m.loadGen}
 	return func() tea.Msg {
 		ctx, cancel := deps.ctx()
 		defer cancel()
-		jobs, err := deps.Client.WorkflowJobs(ctx, run.Repo, run.ID)
-		return jobsLoadedMsg{runID: run.ID, jobs: jobs, err: err}
+		msg.jobs, msg.err = deps.Client.WorkflowJobs(ctx, run.Repo, run.ID)
+		return msg
 	}
 }
 
@@ -69,8 +78,8 @@ func (m jobsModel) Update(msg tea.Msg) (jobsModel, tea.Cmd) {
 func (m jobsModel) update(msg tea.Msg) (jobsModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case jobsLoadedMsg:
-		if msg.runID != m.run.ID {
-			return m, nil // a reply for a run that was replaced meanwhile
+		if msg.visit != m.visit || msg.gen != m.loadGen {
+			return m, nil // a reply for a replaced screen or a superseded request
 		}
 		hadJobs := len(m.jobs) > 0
 		m = m.applyLoaded(msg)
@@ -115,9 +124,11 @@ func flattenJobs(jobs []github.WorkflowJob) []jobRow {
 	return rows
 }
 
-// refresh reloads the jobs, keeping them on screen meanwhile.
+// refresh reloads the jobs, keeping them on screen meanwhile. It supersedes any request still
+// in flight, so a slower earlier reply can't put stale jobs back.
 func (m jobsModel) refresh() (jobsModel, tea.Cmd) {
 	m.loading = true
+	m.loadGen++
 	return m, m.load()
 }
 

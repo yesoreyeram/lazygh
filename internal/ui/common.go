@@ -151,7 +151,8 @@ type runsLoadedMsg struct {
 }
 
 type jobsLoadedMsg struct {
-	runID int64
+	visit int64
+	gen   int // the request this replies to
 	jobs  []github.WorkflowJob
 	err   error
 }

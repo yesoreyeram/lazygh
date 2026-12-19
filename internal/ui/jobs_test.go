@@ -164,11 +164,29 @@ func TestJobsLoadErrorsAndEmptyRun(t *testing.T) {
 	})
 }
 
-func TestJobsIgnoreRepliesForAnotherRun(t *testing.T) {
-	h := openJobs(t, jobsFake())
-	h.send(jobsLoadedMsg{runID: 1, jobs: []github.WorkflowJob{{ID: 9, Name: "stale-job"}}})
-	if strings.Contains(h.view(), "stale-job") {
-		t.Error("a reply for another run replaced the jobs")
+func TestJobsDropStaleReplies(t *testing.T) {
+	stale := []github.WorkflowJob{{ID: 9, Name: "stale-job"}}
+	tests := []struct {
+		name string
+		msg  func(m jobsModel) jobsLoadedMsg
+	}{
+		{"superseded request", func(m jobsModel) jobsLoadedMsg {
+			return jobsLoadedMsg{visit: m.visit, gen: m.loadGen - 1, jobs: stale}
+		}},
+		{"earlier visit", func(m jobsModel) jobsLoadedMsg {
+			return jobsLoadedMsg{visit: m.visit - 1, gen: m.loadGen, jobs: stale}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := openJobs(t, jobsFake())
+			h.key("R") // the first request is now superseded
+			h.send(tt.msg(h.app.(App).jobs))
+			h.assertView("Run tests")
+			if strings.Contains(h.view(), "stale-job") {
+				t.Error("a stale reply replaced the jobs")
+			}
+		})
 	}
 }
 
