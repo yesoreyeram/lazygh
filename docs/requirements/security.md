@@ -29,6 +29,7 @@ comments) in the user's terminal. Security requirements take priority over featu
 | SEC-FR-09  | Job log downloads follow GitHub's redirect to log storage only over https (at most two hops) with new requests that carry no credentials, so no storage host, a subdomain of the configured host included, sees the token; at most the last 4 MiB is kept in memory. | P1 | Done |
 | SEC-FR-10  | Unicode bidirectional controls and invisible format characters in remote text (U+061C, U+200B, U+200E/F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+FEFF) are shown as a visible `<U+202E>` marker; line and paragraph separators become spaces. | P1 | Done |
 | SEC-FR-11  | 8-bit C1 introducers (CSI U+009B, OSC U+009D, DCS U+0090, SOS U+0098, PM U+009E, APC U+009F), UTF-8 encoded or as raw bytes, are removed with their whole sequence like the ESC forms; control strings end at BEL, ESC `\` or ST (U+009C). | P0 | Done |
+| SEC-FR-12  | Diff lines and suggestion prefills render control bytes visibly (for example `␛]0;` as a marker) instead of removing escape sequences, so a control string in source can neither hide its payload nor swallow the rest of the line from the reviewer. | P1 | Todo |
 
 ## Non-functional requirements
 
