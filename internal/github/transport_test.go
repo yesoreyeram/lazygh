@@ -216,7 +216,10 @@ func TestOversizedAPIResponseFails(t *testing.T) {
 				return io.MultiReader(prefix, io.LimitReader(repeatReader('a'), MaxResponseBytes+1))
 			}
 			c, err := NewREST(Options{
-				Host: "github.com", Token: auth.NewToken("test-token"), Timeout: 5 * time.Second,
+				// No client timeout: the stream is finite, and slow CI runners can take longer
+				// than a short timeout to push 32 MiB through go-gh's sanitizer under -race,
+				// which would replace ErrResponseTooLarge with a timeout error.
+				Host: "github.com", Token: auth.NewToken("test-token"),
 				Transport: bodyTransport{body: body, contentLength: tt.contentLength},
 			})
 			if err != nil {
