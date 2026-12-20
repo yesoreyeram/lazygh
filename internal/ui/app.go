@@ -277,7 +277,7 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			break
 		}
 		if a.pendingDraft() {
-			a.status, a.statusErr = "submit (S) or discard (esc) your pending comments first", true
+			a.status, a.statusErr = "submit (S) or discard (esc) your pending review first", true
 			return a, nil
 		}
 		return a, tea.Quit
@@ -359,9 +359,10 @@ func (a App) handleRerunDone(msg rerunDoneMsg) (tea.Model, tea.Cmd) {
 	return a, tea.Batch(runsCmd, jobsCmd)
 }
 
-// pendingDraft reports whether an open review holds comments that leaving it would lose.
+// pendingDraft reports whether an open review holds comments or a summary that leaving it would
+// lose (REV-NFR-07).
 func (a App) pendingDraft() bool {
-	return a.hasReview && a.review.draft.Len() > 0
+	return a.hasReview && a.review.unsentWork() != ""
 }
 
 // onActionsScreen reports whether the runs, jobs or log screen is showing.
@@ -484,7 +485,7 @@ func (a App) runCommand(input string) (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 	if a.pendingDraft() {
-		a.status, a.statusErr = "submit (S) or discard (esc) your pending comments first", true
+		a.status, a.statusErr = "submit (S) or discard (esc) your pending review first", true
 		return a, nil
 	}
 	a.hasReview = false
@@ -646,17 +647,16 @@ func (a App) footerLine() string {
 	if prompting {
 		mode, style = "CONFIRM", theme.Key
 	}
-	left := theme.Badge(mode, style) + " "
+	badge := theme.Badge(mode, style) + " "
 	if a.commandMode {
-		return left + a.command.View()
+		return badge + a.command.View()
 	}
 	if a.filterMode {
-		return left + a.filterInput.View()
+		return badge + a.filterInput.View()
 	}
+	crumb := theme.Muted.Render(a.breadcrumb())
 	if prompting {
-		left += theme.Bold.Render(prompt.Question())
-	} else {
-		left += theme.Muted.Render(a.breadcrumb())
+		crumb = theme.Bold.Render(prompt.Question())
 	}
 	right := ""
 	if a.status != "" && !prompting { // an earlier status would read as the prompt's answer
@@ -666,7 +666,7 @@ func (a App) footerLine() string {
 			right = theme.Good.Render("✓ ") + theme.Text.Render(theme.Sanitize(a.status))
 		}
 	}
-	return spread(left, right, a.width)
+	return spreadStatus(badge, crumb, right, a.width)
 }
 
 func (a App) breadcrumb() string {
@@ -716,6 +716,22 @@ func (a App) helpView(height int) string {
 }
 
 // spread places left and right on one line of the given width.
+// spreadStatus lays out the footer: the mode badge, then the breadcrumb or prompt, then the
+// status on the right. When they don't fit, the status keeps its room and the breadcrumb is cut,
+// so errors and refusals are read in full (TUI-NFR-06); a status wider than the line after the
+// badge is cut itself. The badge is always shown.
+func spreadStatus(badge, crumb, status string, width int) string {
+	sw := ansi.StringWidth(status)
+	if sw == 0 || ansi.StringWidth(badge)+ansi.StringWidth(crumb)+1+sw <= width {
+		return spread(badge+crumb, status, width)
+	}
+	room := width - ansi.StringWidth(badge)
+	if sw+1 >= room {
+		return badge + theme.Truncate(status, room)
+	}
+	return badge + theme.Truncate(crumb, room-sw-1) + " " + status
+}
+
 func spread(left, right string, width int) string {
 	gap := width - ansi.StringWidth(left) - ansi.StringWidth(right)
 	if gap < 1 {

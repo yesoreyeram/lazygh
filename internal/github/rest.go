@@ -37,7 +37,8 @@ type Options struct {
 
 // REST implements Client with go-gh's REST client. Every path is built here from trusted parts;
 // URLs found in API payloads are never requested, so the token only goes to the configured host;
-// the redirect to job log storage is followed without it (SEC-FR-09).
+// the redirect to job log storage is followed without it (SEC-FR-09), other redirects only on
+// the same origin (SEC-FR-13), and API response bodies are capped (SEC-FR-14).
 type REST struct {
 	api     *api.RESTClient
 	logs    *api.RESTClient // follows log redirects without credentials (SEC-FR-09)
@@ -61,7 +62,10 @@ func NewREST(opts Options) (*REST, error) {
 		Host:      opts.Host,
 		AuthToken: opts.Token.Value(),
 		Timeout:   opts.Timeout,
-		Transport: recorder,
+		Transport: limitedBodies{base: recorder, limit: MaxResponseBytes},
+		// go-gh authenticates every request to the host and its subdomains over any scheme,
+		// so redirects must stay on the origin of the first request (SEC-FR-13).
+		CheckRedirect: sameOriginRedirects,
 		// go-gh otherwise honours GH_DEBUG and writes request logs, headers included, to
 		// stderr underneath the TUI. lazygh never logs requests (SEC-FR-07).
 		LogIgnoreEnv: true,

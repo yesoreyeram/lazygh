@@ -21,3 +21,4 @@
 | TUI-NFR-03  | `Update` never blocks; all I/O runs in commands with a visible loading state.   | P0       | Done   |
 | TUI-NFR-04  | Text fields (comment, summary, `:` bar) receive pasted text and cursor blinks, and are sized to the area they are drawn in; side panels scroll to keep the selection visible. | P0 | Done |
 | TUI-NFR-05  | Lists keep their scroll offset between frames: moving the selection inside the visible rows never scrolls the list, a group's first item shows its header, and page keys move by the visible height. | P1 | Done |
+| TUI-NFR-06  | The footer keeps room for the status: when the breadcrumb and a status or error don't both fit, the breadcrumb is cut, never the status (the mode badge always shows). | P1 | Done (#29) |

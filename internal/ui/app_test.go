@@ -239,7 +239,7 @@ func TestReviewGuards(t *testing.T) {
 	h.send(tea.KeyPressMsg{Code: ':', Text: ":"})
 	h.typeText("prs")
 	h.key("enter")
-	h.assertView("submit (S) or discard (esc) your pending comments first")
+	h.assertView("submit (S) or discard (esc) your pending review first")
 
 	h.key("x")
 	h.key("esc")

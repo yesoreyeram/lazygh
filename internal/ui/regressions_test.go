@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/yesoreyeram/lazygh/internal/github"
 )
 
@@ -282,5 +285,80 @@ func TestPRListsDropSupersededReplies(t *testing.T) {
 	h.assertView("review requested (0)")
 	if strings.Contains(h.view(), "Fix panel render") {
 		t.Error("a superseded reply put the reviewed pull request back")
+	}
+}
+
+func TestReviewSummaryIsProtectedOnLeave(t *testing.T) {
+	h := newHarness(t, sampleFake())
+	h.key("enter")
+	h.key("S")
+	h.typeText("Looks good overall")
+	h.key("esc") // back to browsing; the summary is kept
+	h.key("esc")
+	h.assertView("The review summary will be discarded. Press esc again to leave")
+	h.send(tea.KeyPressMsg{Code: ':', Text: ":"})
+	h.typeText("prs")
+	h.key("enter")
+	h.assertView("submit (S) or discard (esc) your pending review first")
+	h.key("esc")
+	h.key("esc")
+	h.assertView("Inbox (2 unread)")
+}
+
+func TestReviewUnsentWork(t *testing.T) {
+	h := newHarness(t, sampleFake())
+	h.key("enter")
+	h.key("j")
+	h.key("c")
+	h.typeText("note")
+	h.key("ctrl+s")
+	h.key("S")
+	h.typeText("summary")
+	h.key("esc")
+	h.key("esc")
+	h.assertView("1 pending comment(s) and the review summary will be discarded")
+}
+
+func TestFooterKeepsStatusVisible(t *testing.T) {
+	long := "token lacks the notifications scope; run gh auth refresh -s notifications"
+	tests := []struct {
+		name, crumb, status string
+		width               int
+		want                string
+	}{
+		{"fits", "<inbox>", "✗ boom", 20, "N <inbox>     ✗ boom"},
+		{"crumb is cut for the status", "<runs> o/r › <jobs> build", "✗ failed", 20, "N <runs> o… ✗ failed"},
+		{"status wider than the line", "<inbox>", long, 20, "N token lacks the n…"},
+		{"no status", "<inbox> › a long breadcrumb", "", 20, "N <inbox> › a long …"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ansi.Strip(spreadStatus("N ", tt.crumb, tt.status, tt.width))
+			if got != tt.want {
+				t.Errorf("spreadStatus = %q, want %q", got, tt.want)
+			}
+			if w := ansi.StringWidth(got); w > tt.width {
+				t.Errorf("width %d > %d", w, tt.width)
+			}
+		})
+	}
+}
+
+func TestFooterShowsLongErrorAt80Columns(t *testing.T) {
+	h := newHarness(t, sampleFake())
+	h.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	h.key("enter") // review o/r#42: a long breadcrumb
+	status := "submit (S) or discard (esc) your pending review first"
+	h.key("j")
+	h.key("c")
+	h.typeText("note")
+	h.key("ctrl+s")
+	h.send(tea.KeyPressMsg{Code: ':', Text: ":"})
+	h.typeText("prs")
+	h.key("enter")
+	lines := strings.Split(h.view(), "\n")
+	footer := lines[len(lines)-1]
+	if !strings.Contains(footer, "✗ "+status) {
+		t.Errorf("footer cuts the status: %q", footer)
 	}
 }

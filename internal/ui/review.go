@@ -267,13 +267,28 @@ func (m reviewModel) updateBrowse(key string) (reviewModel, tea.Cmd) {
 	case "o":
 		return m, m.deps.openURLCmd(m.deps.webURL(m.repo, "pull", m.number))
 	case "esc", "q":
-		if m.draft.Len() > 0 && !m.confirmDiscard {
+		if warning := m.unsentWork(); warning != "" && !m.confirmDiscard {
 			m.confirmDiscard = true
-			return m, infoStatus(fmt.Sprintf("%d pending comment(s) will be discarded. Press esc again to leave, S to submit.", m.draft.Len()))
+			return m, infoStatus(warning + " will be discarded. Press esc again to leave, S to submit.")
 		}
 		return m, func() tea.Msg { return closeReviewMsg{} }
 	}
 	return m, nil
+}
+
+// unsentWork describes the pending comments and review summary that leaving the review would
+// discard (REV-NFR-07), or is empty when nothing is unsent.
+func (m reviewModel) unsentWork() string {
+	hasSummary := strings.TrimSpace(m.summary.Value()) != ""
+	switch {
+	case m.draft.Len() > 0 && hasSummary:
+		return fmt.Sprintf("%d pending comment(s) and the review summary", m.draft.Len())
+	case m.draft.Len() > 0:
+		return fmt.Sprintf("%d pending comment(s)", m.draft.Len())
+	case hasSummary:
+		return "The review summary"
+	}
+	return ""
 }
 
 func (m reviewModel) selectFile(i int) reviewModel {

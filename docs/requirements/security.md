@@ -30,6 +30,9 @@ comments) in the user's terminal. Security requirements take priority over featu
 | SEC-FR-10  | Unicode bidirectional controls and invisible format characters in remote text (U+061C, U+200B, U+200E/F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+FEFF) are shown as a visible `<U+202E>` marker; line and paragraph separators become spaces. | P1 | Done |
 | SEC-FR-11  | 8-bit C1 introducers (CSI U+009B, OSC U+009D, DCS U+0090, SOS U+0098, PM U+009E, APC U+009F), UTF-8 encoded or as raw bytes, are removed with their whole sequence like the ESC forms; control strings end at BEL, ESC `\` or ST (U+009C). | P0 | Done |
 | SEC-FR-12  | Diff lines and suggestion prefills render control bytes visibly (for example `␛]0;` as a marker) instead of removing escape sequences, so a control string in source can neither hide its payload nor swallow the rest of the line from the reviewer; a suggestion on a line holding control or hidden characters is refused with a note, since it couldn't keep them unchanged. | P1 | Done |
+| SEC-FR-13  | API requests follow redirects only on the origin (scheme, host and port) of the first request, at most five times; a redirect from https to http, to a subdomain or to another host or port is refused, because go-gh adds the token to every request for the host and its subdomains over any scheme. | P1 | Done (#29) |
+| SEC-FR-14  | An API response body over 32 MiB fails with an error instead of being read into memory: a larger declared `Content-Length` is refused before the body is read and a streamed body is cut off at the limit. Job logs keep their own tail limit (SEC-FR-09). | P1 | Done (#29) |
+| SEC-FR-15  | Patches keep their original bytes through JSON decoding: go-gh's response sanitizer must not turn escaped control bytes into printable caret notation before SEC-FR-12 renders them. | P1 | Todo (#29) |
 
 ## Non-functional requirements
 

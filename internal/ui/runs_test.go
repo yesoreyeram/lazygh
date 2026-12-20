@@ -132,7 +132,7 @@ func TestRunsFromReviewKeepTheDraft(t *testing.T) {
 		t.Error("the head commit was fetched again although the review knows it")
 	}
 	h.command("inbox")
-	h.assertView("Workflow runs", "submit (S) or discard (esc) your pending comments first")
+	h.assertView("Workflow runs", "submit (S) or discard (esc) your pending review first")
 	h.key("q")
 	if h.quit {
 		t.Fatal("q quit with pending comments")

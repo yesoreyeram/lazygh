@@ -50,6 +50,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- API requests no longer follow a redirect that leaves the GitHub API origin: a redirect from
+  https to http, to a subdomain or to another host or port is refused, so the token can't be sent
+  there (SEC-FR-13).
+- An API response larger than 32 MiB fails with an error instead of exhausting memory
+  (SEC-FR-14).
+- Long status and error messages are no longer cut off in the footer at 80 columns; the
+  breadcrumb gives way instead (TUI-NFR-06).
+- Leaving a review with an unsent summary now asks first, as it does for pending comments
+  (REV-NFR-07).
 - Escape sequences in diff lines are shown instead of removed: `␛]0;evil()␇` appears as text,
   so a control string in a pull request can no longer hide its payload or the rest of its line
   from the reviewer. A suggestion on such a line is refused with a note (use `c` to comment)

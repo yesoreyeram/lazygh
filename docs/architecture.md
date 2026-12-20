@@ -48,6 +48,12 @@ internal/auth         token resolution and the redacting Token type
   redirect itself with a new request that carries no header of the API request, only over https
   and for at most two hops. The body is read with a bounded tail buffer (4 MiB): failures are at
   the end of a log.
+- **API redirects stay on the origin; bodies are capped.** The API client's `CheckRedirect`
+  (`sameOriginRedirects`) follows a redirect only when scheme, host and port match the first
+  request, so neither an https→http downgrade nor a subdomain receives the token (SEC-FR-13).
+  Its transport (`limitedBodies`) refuses a body over `MaxResponseBytes` (32 MiB), checked
+  against `Content-Length` before reading and while streaming, because go-gh reads whole bodies
+  before decoding (SEC-FR-14).
 - **Following a running log polls, bounded.** While a job runs, the log screen fetches the job
   and then its log every 10 s through a `tea.Tick` tagged with the visit and a poll generation,
   so stale ticks and replies are dropped and only one chain runs; the app drops ticks once the
