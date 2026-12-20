@@ -42,6 +42,12 @@ internal/auth         token resolution and the redacting Token type
   shows each control character as a marker (`␛`, `<U+009D>`) and keeps the bytes after it, so an
   escape sequence can't hide code; suggestions are only prefilled from lines that
   `theme.SanitizesCleanly` (SEC-FR-12).
+- **Patches arrive verbatim.** go-gh sanitizes every JSON answer before decoding, turning escaped
+  control bytes into caret notation (`^[`), which would alter source under review before
+  SEC-FR-12 shows it. `PullRequestFiles` marks its requests with `withVerbatimJSON`, and the
+  `verbatimJSON` transport beneath go-gh relabels their successful answers so the sanitizer passes
+  them through; error answers and every other endpoint keep go-gh's sanitizing (SEC-FR-15). Only
+  a caller that renders every decoded string through `theme` may opt in.
 - **Job logs: redirects without credentials.** `GET …/actions/jobs/{id}/logs` answers with a
   redirect to short-lived log storage. go-gh adds the token to every request for the configured
   host *and its subdomains*, so the log client's transport (`storageRedirects`) follows the

@@ -63,6 +63,10 @@ All notable changes to this project are documented here. The format follows
   so a control string in a pull request can no longer hide its payload or the rest of its line
   from the reviewer. A suggestion on such a line is refused with a note (use `c` to comment)
   rather than silently dropping bytes the reviewer never saw (SEC-FR-12, #27).
+- Diffs show the bytes the pull request actually holds: escaped control characters in a patch
+  were turned into caret notation (`^[`) while the files were downloaded, so `␛` markers could
+  never appear and a suggestion could be offered on altered source. Only the changed-files answer
+  is decoded verbatim; every other answer is still sanitized on arrival (SEC-FR-15, #29).
 - Pressing `R` on a run's jobs while an earlier request is still loading no longer lets the
   slower reply put stale jobs back (ACT-FR-02).
 - The SHA-pinning check parses the workflow YAML instead of matching lines, so quoted or escaped

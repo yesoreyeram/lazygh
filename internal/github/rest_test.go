@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cli/go-gh/v2/pkg/api"
 
 	"github.com/yesoreyeram/lazygh/internal/auth"
 )
@@ -230,6 +233,56 @@ func TestPullRequestFilesPaginates(t *testing.T) {
 	}
 	if n := len(fake.requests); n != 2 {
 		t.Errorf("made %d requests, want 2", n)
+	}
+}
+
+// TestPullRequestFilesKeepsPatchBytes covers SEC-FR-15: escaped control bytes in a patch and
+// a file name reach the caller as the bytes GitHub sent, not as go-gh's caret notation, so the
+// diff shows exactly what the pull request changes and comment anchors match the file name.
+func TestPullRequestFilesKeepsPatchBytes(t *testing.T) {
+	const files = "GET /repos/o/r/pulls/3/files"
+	c, fake := newTestClient(t, map[string]string{
+		files: `[{"filename":"a\u001b[31m.go","status":"modified","additions":1,"deletions":1,` +
+			`"patch":"@@ -1 +1 @@\n-x := \"\u001b]0;t\u0007\"\n+y := \"\u009b2J\\u001b\""}]`,
+	})
+
+	got, err := c.PullRequestFiles(context.Background(), Repo{"o", "r"}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ChangedFile{
+		Filename: "a\x1b[31m.go", Status: "modified", Additions: 1, Deletions: 1,
+		Patch: "@@ -1 +1 @@\n-x := \"\x1b]0;t\a\"\n+y := \"\u009b2J\\u001b\"",
+	}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("files = %#v, want %#v", got, []ChangedFile{want})
+	}
+	if r := fake.last(); r.Method != http.MethodGet || r.Path != "/repos/o/r/pulls/3/files" || r.Query != "per_page=100&page=1" {
+		t.Errorf("request = %+v", r)
+	}
+}
+
+// TestOtherAnswersStaySanitized checks that SEC-FR-15 is scoped to changed files: every other
+// JSON answer still goes through go-gh's sanitizer, and a refused files request still carries
+// GitHub's message.
+func TestOtherAnswersStaySanitized(t *testing.T) {
+	c, _ := newTestClient(t, map[string]string{"GET /user": `{"login":"a\u001b]0;t\u0007b"}`})
+	v, err := c.Viewer(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(v.Login, "\x1b\a") {
+		t.Errorf("login = %q, want go-gh to have sanitized it", v.Login)
+	}
+
+	const missing = "GET /repos/o/r/pulls/404/files"
+	c, fake := newTestClient(t, map[string]string{missing: `{"message":"Not \u001bFound"}`})
+	fake.statuses = map[string]int{missing: http.StatusNotFound}
+	fake.headers.Set("Content-Type", "application/json")
+	_, err = c.PullRequestFiles(context.Background(), Repo{"o", "r"}, 404)
+	var httpErr *api.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.Message != "Not ^[Found" {
+		t.Errorf("err = %v, want GitHub's message, sanitized by go-gh", err)
 	}
 }
 

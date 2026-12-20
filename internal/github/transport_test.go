@@ -242,3 +242,69 @@ func (r repeatReader) Read(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// TestVerbatimJSON covers SEC-FR-15: only the successful JSON answer to a marked request is
+// relabelled so go-gh's sanitizer passes it through; errors and unmarked requests are untouched.
+func TestVerbatimJSON(t *testing.T) {
+	tests := []struct {
+		name        string
+		marked      bool
+		status      int
+		contentType string
+		want        string
+	}{
+		{"marked json", true, http.StatusOK, "application/json; charset=utf-8", verbatimContentType},
+		{"marked vendor json", true, http.StatusOK, "application/vnd.github+json", verbatimContentType},
+		{"marked text json", true, http.StatusOK, "text/json", verbatimContentType},
+		{"marked created", true, http.StatusCreated, "application/json", verbatimContentType},
+		{"marked error keeps type", true, http.StatusNotFound, "application/json", "application/json"},
+		{"marked non-json", true, http.StatusOK, "text/plain", "text/plain"},
+		{"marked unparsable", true, http.StatusOK, "application/json;;", "application/json;;"},
+		{"unmarked json", false, http.StatusOK, "application/json", "application/json"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base := roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: tt.status,
+					Header:     http.Header{"Content-Type": {tt.contentType}},
+					Body:       io.NopCloser(strings.NewReader("{}")),
+				}, nil
+			})
+			ctx := context.Background()
+			if tt.marked {
+				ctx = withVerbatimJSON(ctx)
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/x", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := verbatimJSON{base: base}.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if got := resp.Header.Get("Content-Type"); got != tt.want {
+				t.Errorf("Content-Type = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestVerbatimJSONPassesErrors(t *testing.T) {
+	failure := errors.New("dial failed")
+	base := roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, failure })
+	req, _ := http.NewRequestWithContext(withVerbatimJSON(context.Background()), http.MethodGet, "https://api.github.com/x", nil)
+	resp, err := verbatimJSON{base: base}.RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if !errors.Is(err, failure) {
+		t.Errorf("err = %v, want %v", err, failure)
+	}
+}
+
+// roundTripFunc adapts a function to http.RoundTripper.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

@@ -38,7 +38,8 @@ type Options struct {
 // REST implements Client with go-gh's REST client. Every path is built here from trusted parts;
 // URLs found in API payloads are never requested, so the token only goes to the configured host;
 // the redirect to job log storage is followed without it (SEC-FR-09), other redirects only on
-// the same origin (SEC-FR-13), and API response bodies are capped (SEC-FR-14).
+// the same origin (SEC-FR-13), and API response bodies are capped (SEC-FR-14). go-gh sanitizes
+// every JSON answer except changed files, whose patches keep their bytes (SEC-FR-15).
 type REST struct {
 	api     *api.RESTClient
 	logs    *api.RESTClient // follows log redirects without credentials (SEC-FR-09)
@@ -62,7 +63,8 @@ func NewREST(opts Options) (*REST, error) {
 		Host:      opts.Host,
 		AuthToken: opts.Token.Value(),
 		Timeout:   opts.Timeout,
-		Transport: limitedBodies{base: recorder, limit: MaxResponseBytes},
+		// verbatimJSON sits beneath go-gh's sanitizer so patches can opt out of it (SEC-FR-15).
+		Transport: verbatimJSON{base: limitedBodies{base: recorder, limit: MaxResponseBytes}},
 		// go-gh authenticates every request to the host and its subdomains over any scheme,
 		// so redirects must stay on the origin of the first request (SEC-FR-13).
 		CheckRedirect: sameOriginRedirects,
@@ -261,8 +263,13 @@ func (c *REST) PullRequest(ctx context.Context, repo Repo, number int) (PullRequ
 	}, nil
 }
 
-// PullRequestFiles lists every changed file of a pull request, following pages.
+// PullRequestFiles lists every changed file of a pull request, following pages. The answer is
+// decoded verbatim (SEC-FR-15): go-gh's sanitizer would turn an escaped control byte in a patch
+// into printable caret notation, so the reviewer would see, and a suggestion would send back,
+// source that differs from the pull request. The UI renders patches with theme.SanitizeSource
+// and file names with theme.Sanitize, and file names stay exact for comment anchors.
 func (c *REST) PullRequestFiles(ctx context.Context, repo Repo, number int) ([]ChangedFile, error) {
+	ctx = withVerbatimJSON(ctx)
 	var out []ChangedFile
 	for page := 1; page <= maxFilePages; page++ {
 		var resp []struct {

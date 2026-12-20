@@ -1,9 +1,11 @@
 package github
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 )
@@ -90,3 +92,57 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 }
 
 func (b *limitedBody) Close() error { return b.c.Close() }
+
+// verbatimContentType relabels a successful JSON answer whose bytes must reach the decoder
+// unchanged (SEC-FR-15). go-gh's response sanitizer only rewrites bodies whose Content-Type
+// matches `[/+]json`, and its decoder ignores the type, so this label lets one such answer
+// through untouched while every other response keeps go-gh's sanitizing.
+const verbatimContentType = "application/x-lazygh-verbatim"
+
+// verbatimKey marks a request context whose JSON answer is decoded verbatim.
+type verbatimKey struct{}
+
+// withVerbatimJSON marks ctx so the successful JSON answer to a request made with it is decoded
+// with its original bytes. Only callers that render every decoded string themselves, through
+// theme.SanitizeSource or theme.Sanitize, may use it: go-gh's sanitizer no longer protects them.
+func withVerbatimJSON(ctx context.Context) context.Context {
+	return context.WithValue(ctx, verbatimKey{}, true)
+}
+
+func wantsVerbatimJSON(ctx context.Context) bool {
+	v, _ := ctx.Value(verbatimKey{}).(bool)
+	return v
+}
+
+// verbatimJSON is an http.RoundTripper beneath go-gh's sanitizer. It relabels the successful
+// JSON answer to a request marked by withVerbatimJSON, so that go-gh's sanitizer, which turns
+// escaped control bytes into printable caret notation, passes it through: a patch then keeps
+// the bytes GitHub sent and SEC-FR-12 shows them as markers. Error answers keep their type so
+// go-gh still parses their message, and unmarked requests are never changed.
+type verbatimJSON struct {
+	base http.RoundTripper
+}
+
+func (t verbatimJSON) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil || !wantsVerbatimJSON(req.Context()) {
+		return resp, err
+	}
+	success := resp.StatusCode >= 200 && resp.StatusCode < 300
+	if success && isJSONType(resp.Header.Get("Content-Type")) {
+		resp.Header.Set("Content-Type", verbatimContentType)
+	}
+	return resp, nil
+}
+
+// isJSONType reports whether a Content-Type is one go-gh's sanitizer rewrites: a media type
+// whose subtype is json or ends in +json, with or without parameters. A type it can't parse is
+// left alone, so go-gh's sanitizer still applies if it recognises it.
+func isJSONType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	_, subtype, ok := strings.Cut(mediaType, "/")
+	return ok && (subtype == "json" || strings.HasSuffix(subtype, "+json"))
+}
