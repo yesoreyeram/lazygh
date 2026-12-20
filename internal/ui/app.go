@@ -46,10 +46,12 @@ type App struct {
 	prs       prsModel
 	review    reviewModel
 	hasReview bool
-	runs      runsModel
-	runsBack  screenID
-	jobs      jobsModel
-	log       logModel
+	// reviewVisits counts opened reviews so replies meant for an earlier visit are ignored.
+	reviewVisits int
+	runs         runsModel
+	runsBack     screenID
+	jobs         jobsModel
+	log          logModel
 
 	commandMode bool
 	command     textinput.Model
@@ -161,7 +163,11 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.log, cmd = a.log.Update(msg)
 		return a, cmd
 	case openReviewMsg:
-		a.review = newReview(a.deps, msg.repo, msg.number).resize(a.width, a.bodyHeight())
+		if a.hasReview {
+			return a, nil // a second enter before the first review opened
+		}
+		a.reviewVisits++
+		a.review = newReview(a.deps, msg.repo, msg.number, a.reviewVisits).resize(a.width, a.bodyHeight())
 		a.hasReview, a.back, a.screen = true, a.screen, screenReview
 		a.status = ""
 		return a, a.review.load()
@@ -277,7 +283,7 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			break
 		}
 		if a.pendingDraft() {
-			a.status, a.statusErr = "submit (S) or discard (esc) your pending review first", true
+			a.status, a.statusErr = pendingReviewStatus, true
 			return a, nil
 		}
 		return a, tea.Quit
@@ -358,6 +364,9 @@ func (a App) handleRerunDone(msg rerunDoneMsg) (tea.Model, tea.Cmd) {
 	}
 	return a, tea.Batch(runsCmd, jobsCmd)
 }
+
+// pendingReviewStatus asks for an unsent review to be dealt with before leaving it.
+const pendingReviewStatus = "submit (S) or discard (esc) your pending review first"
 
 // pendingDraft reports whether an open review holds comments or a summary that leaving it would
 // lose (REV-NFR-07).
@@ -466,7 +475,13 @@ func (a App) runCommand(input string) (tea.Model, tea.Cmd) {
 	name, arg, _ := strings.Cut(strings.TrimSpace(input), " ")
 	name, arg = strings.ToLower(name), strings.TrimSpace(arg)
 	switch name {
-	case "q", "quit", "q!", "exit":
+	case "q!", "quit!":
+		return a, tea.Quit
+	case "q", "quit", "exit":
+		if a.pendingDraft() {
+			a.status, a.statusErr = pendingReviewStatus+"; :q! quits anyway", true
+			return a, nil
+		}
 		return a, tea.Quit
 	case "help", "h":
 		a.showHelp = true
@@ -485,7 +500,7 @@ func (a App) runCommand(input string) (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 	if a.pendingDraft() {
-		a.status, a.statusErr = "submit (S) or discard (esc) your pending review first", true
+		a.status, a.statusErr = pendingReviewStatus, true
 		return a, nil
 	}
 	a.hasReview = false
@@ -708,7 +723,7 @@ func (a App) helpView(height int) string {
 	for _, h := range []theme.Hint{
 		{Key: ":inbox", Desc: "notifications"}, {Key: ":prs", Desc: "pull requests"}, {Key: ":runs", Desc: "workflow runs of the selection or owner/repo"},
 		{Key: "/", Desc: "filter lists; esc clears"}, {Key: "j/k ↑/↓", Desc: "move"}, {Key: "g/G", Desc: "top/bottom"},
-		{Key: "ctrl+d/u", Desc: "half page"}, {Key: "esc", Desc: "back"}, {Key: "?", Desc: "close help"}, {Key: "q", Desc: "quit"}, {Key: "ctrl+c", Desc: "exit"},
+		{Key: "ctrl+d/u", Desc: "half page"}, {Key: "esc", Desc: "back"}, {Key: "?", Desc: "close help"}, {Key: "q :q", Desc: "quit (:q! even with a pending review)"}, {Key: "ctrl+c", Desc: "exit"},
 	} {
 		lines = append(lines, "   "+theme.Pad(theme.Key.Render(h.Key), 10)+theme.Text.Render(h.Desc))
 	}

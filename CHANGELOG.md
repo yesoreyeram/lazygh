@@ -50,6 +50,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A very large pull request no longer holds more than 64 MiB of diff text: files past that limit
+  keep their names and line counts, and the review says their diff passed lazygh's limit
+  (SEC-FR-17, #31).
+- `:q`, `:quit` and `:exit` now ask you to submit or discard a pending review, as `q` does;
+  `:q!` quits anyway (REV-NFR-07, #31).
+- Leaving a review while it loads and opening it again no longer lets the first load replace the
+  new draft, and a double `enter` no longer traps you in the review (REV-NFR-08, #31).
+
 - API requests no longer follow a redirect that leaves the GitHub API origin: a redirect from
   https to http, to a subdomain or to another host or port is refused, so the token can't be sent
   there (SEC-FR-13).

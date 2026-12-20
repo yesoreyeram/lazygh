@@ -131,15 +131,17 @@ type prsLoadedMsg struct {
 	err   error
 }
 
+// prLoadedMsg and reviewSubmittedMsg name the review visit that asked, because the same pull
+// request can be left and opened again while a request is in flight.
 type prLoadedMsg struct {
-	repo   github.Repo
-	number int
+	visit  int
 	detail github.PullRequestDetail
 	files  []github.ChangedFile
 	err    error
 }
 
 type reviewSubmittedMsg struct {
+	visit    int
 	event    github.ReviewEvent
 	comments int
 	err      error

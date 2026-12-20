@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -233,6 +234,57 @@ func TestPullRequestFilesPaginates(t *testing.T) {
 	}
 	if n := len(fake.requests); n != 2 {
 		t.Errorf("made %d requests, want 2", n)
+	}
+}
+
+// TestPullRequestFilesPatchBudget covers SEC-FR-17: patches are kept until their total would
+// pass the budget, across pages; later files keep names and counts and are marked omitted.
+func TestPullRequestFilesPatchBudget(t *testing.T) {
+	const patch = "@@ -1 +1 @@\n-a\n+b" // 15 bytes once decoded
+	page := make([]map[string]any, pageSize)
+	for i := range page {
+		page[i] = map[string]any{"filename": fmt.Sprintf("f%d.go", i), "status": "modified", "additions": 1, "deletions": 1, "patch": patch}
+	}
+	full, _ := json.Marshal(page)
+	const files = "GET /repos/o/r/pulls/3/files"
+	c, fake := newTestClient(t, map[string]string{
+		files + "?per_page=100&page=1": string(full),
+		files + "?per_page=100&page=2": `[{"filename":"bin.png","status":"added"},{"filename":"last.go","status":"added","additions":1,"patch":"@@ -0,0 +1 @@\n+x"}]`,
+	})
+	decoded := len("@@ -1 +1 @@\n-a\n+b")
+	c.patchBudget = 99*decoded + decoded/2 // 99 patches fit, the 100th doesn't
+
+	got, err := c.PullRequestFiles(context.Background(), Repo{"o", "r"}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != pageSize+2 {
+		t.Fatalf("got %d files, want %d", len(got), pageSize+2)
+	}
+	for i, f := range got[:99] {
+		if f.Patch == "" || f.PatchOmitted {
+			t.Fatalf("file %d lost its patch within the budget: %+v", i, f)
+		}
+	}
+	wantOmitted := []ChangedFile{
+		{Filename: "f99.go", Status: "modified", Additions: 1, Deletions: 1, PatchOmitted: true},
+		{Filename: "bin.png", Status: "added"}, // GitHub sent no patch: not lazygh's omission
+		{Filename: "last.go", Status: "added", Additions: 1, PatchOmitted: true},
+	}
+	for i, want := range wantOmitted {
+		if got[99+i] != want {
+			t.Errorf("file %d = %+v, want %+v", 99+i, got[99+i], want)
+		}
+	}
+	if n := len(fake.requests); n != 2 {
+		t.Errorf("made %d requests, want 2", n)
+	}
+}
+
+func TestNewRESTUsesTheDefaultPatchBudget(t *testing.T) {
+	c, _ := newTestClient(t, nil)
+	if c.patchBudget != MaxPatchBytes {
+		t.Errorf("patch budget = %d, want %d", c.patchBudget, MaxPatchBytes)
 	}
 }
 

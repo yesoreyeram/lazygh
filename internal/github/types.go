@@ -89,6 +89,9 @@ type ChangedFile struct {
 	Additions int
 	Deletions int
 	Patch     string
+	// PatchOmitted means lazygh dropped the patch because the pull request's patches together
+	// passed MaxPatchBytes (SEC-FR-17); an empty Patch without it is GitHub's own omission.
+	PatchOmitted bool
 }
 
 // ReviewEvent is the verdict of a submitted review.

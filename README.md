@@ -38,7 +38,8 @@ notifications, so use `gh auth login` or a classic token. For GitHub Enterprise 
 | Jobs and steps    | `enter` on a run              | jobs with their steps, state and duration · cursor starts on the failed step · `f`/`F` next/previous failure · `r` re-run the run or the selected job (asks first) · `enter` log · `o` browser at the step · `R` refresh · `esc` runs |
 | Job log           | `enter` on a job or step      | the job's log, opened at the step's first error · a running job's log refreshes every 10 s and stays at its end (`G` resumes following) · errors `✗`, warnings `!`, groups `▸`, commands `$` · `n`/`N` next/previous error · `g`/`G` top/end · `o` browser · `R` refresh · `esc` jobs |
 
-Everywhere: `:` command bar · `?` help · `esc` back · `q` quit · `ctrl+c` exit.
+Everywhere: `:` command bar · `?` help · `esc` back · `q` or `:q` quit (both ask you to submit or
+discard a pending review first; `:q!` quits anyway) · `ctrl+c` exit.
 
 Lists (inbox, pull requests, runs, jobs): `/` filters as you type — every word must appear in a
 row, case ignored · `enter` keeps the filter · `esc` clears it (a filtered list clears before it

@@ -362,3 +362,111 @@ func TestFooterShowsLongErrorAt80Columns(t *testing.T) {
 		t.Errorf("footer cuts the status: %q", footer)
 	}
 }
+
+// openReviewNow sends openReviewMsg for o/r#42 and returns its load command unrun, so a test
+// can decide when the reply arrives.
+func (h *harness) openReviewNow() tea.Cmd {
+	h.t.Helper()
+	m, load := h.app.Update(openReviewMsg{repo: github.Repo{Owner: "o", Name: "r"}, number: 42})
+	h.app = m
+	return load
+}
+
+// TestReviewIgnoresRepliesFromAnEarlierVisit: leaving a review while it loads and opening the
+// same pull request again must not let the first load replace the second visit's draft.
+func TestReviewIgnoresRepliesFromAnEarlierVisit(t *testing.T) {
+	h := newHarness(t, sampleFake())
+	firstLoad := h.openReviewNow()
+	h.key("esc") // leave while loading
+	h.assertView("Inbox (2 unread)")
+
+	secondLoad := h.openReviewNow()
+	stale := firstLoad()
+	h.send(stale)
+	h.assertView("Loading")
+	h.send(secondLoad())
+	h.key("j")
+	h.key("c")
+	h.typeText("note")
+	h.key("ctrl+s")
+	h.send(stale)
+	h.key("esc")
+	h.assertView("1 pending comment(s) will be discarded")
+}
+
+func TestReviewIgnoresSubmitRepliesFromAnEarlierVisit(t *testing.T) {
+	h := newHarness(t, sampleFake())
+	h.key("enter")
+	h.key("esc")
+	h.key("enter")
+	h.key("j")
+	h.key("c")
+	h.typeText("note")
+	h.key("ctrl+s")
+	h.send(reviewSubmittedMsg{visit: 1, event: github.EventApprove})
+	h.assertView("REVIEW", "main.go")
+	h.key("esc")
+	h.assertView("1 pending comment(s) will be discarded")
+}
+
+// TestSecondOpenWhileReviewOpenIsIgnored: two enters can queue two opens before either is
+// handled; the second must not make the review its own parent, or esc could never leave it.
+func TestSecondOpenWhileReviewOpenIsIgnored(t *testing.T) {
+	h := newHarness(t, sampleFake())
+	load := h.openReviewNow()
+	again := h.openReviewNow()
+	if again != nil {
+		t.Error("a second open started another load")
+	}
+	h.send(load())
+	h.key("esc")
+	h.assertView("Inbox (2 unread)")
+}
+
+// TestQuitCommandProtectsPendingReview: :q and :quit warn like q does; :q! quits anyway.
+func TestQuitCommandProtectsPendingReview(t *testing.T) {
+	for _, cmd := range []string{"q", "quit", "exit"} {
+		t.Run(cmd, func(t *testing.T) {
+			h := newHarness(t, sampleFake())
+			h.key("enter")
+			h.key("j")
+			h.key("c")
+			h.typeText("note")
+			h.key("ctrl+s")
+			h.key(":")
+			h.typeText(cmd)
+			h.key("enter")
+			if h.quit {
+				t.Fatalf(":%s discarded a pending review", cmd)
+			}
+			h.assertView(pendingReviewStatus + "; :q! quits anyway")
+			h.key(":")
+			h.typeText("q!")
+			h.key("enter")
+			if !h.quit {
+				t.Error(":q! did not quit")
+			}
+		})
+	}
+	h := newHarness(t, sampleFake())
+	h.key(":")
+	h.typeText("q")
+	h.key("enter")
+	if !h.quit {
+		t.Error(":q without a pending review did not quit")
+	}
+}
+
+// TestOmittedPatchExplainsItself covers SEC-FR-17 in the review: a file whose patch was
+// dropped by the patch budget says so instead of blaming GitHub.
+func TestOmittedPatchExplainsItself(t *testing.T) {
+	fake := sampleFake()
+	fake.Files[42][1] = github.ChangedFile{Filename: "huge.sql", Status: "added", Additions: 900000, PatchOmitted: true}
+	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 200, Height: 60}} {
+		h := newHarness(t, fake)
+		h.send(size)
+		h.key("enter")
+		h.key("]")
+		h.assertView("huge.sql", "Diff not loaded: this pull request's diffs pass lazygh's 64 MiB limit.", "Press o to open it in the browser.")
+	}
+}

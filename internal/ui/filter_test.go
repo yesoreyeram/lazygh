@@ -237,7 +237,7 @@ func TestJobsFilterHidingEverything(t *testing.T) {
 	h.filter("nothing-matches")
 	h.key("enter")
 	h.assertView(`No jobs or steps match "nothing-matches".`)
-	for _, k := range []string{"enter", "o", "f", "j", "G"} {
+	for _, k := range []string{"enter", "o", "f", "F", "j", "G"} {
 		h.key(k) // none may index an empty tree
 	}
 	h.key("esc") // clears the filter

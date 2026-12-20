@@ -45,6 +45,8 @@ type REST struct {
 	logs    *api.RESTClient // follows log redirects without credentials (SEC-FR-09)
 	headers *headerRecorder
 	host    string // the configured host; SSO links elsewhere are dropped (AUTH-FR-07)
+	// patchBudget bounds the patch bytes one PullRequestFiles call keeps (SEC-FR-17).
+	patchBudget int
 }
 
 var _ Client = (*REST)(nil)
@@ -81,7 +83,7 @@ func NewREST(opts Options) (*REST, error) {
 	if err != nil {
 		return nil, fmt.Errorf("github log client: %w", err)
 	}
-	return &REST{api: client, logs: logs, headers: recorder, host: opts.Host}, nil
+	return &REST{api: client, logs: logs, headers: recorder, host: opts.Host, patchBudget: MaxPatchBytes}, nil
 }
 
 func (c *REST) Scopes() []string     { return c.headers.grantedScopes() }
@@ -263,34 +265,64 @@ func (c *REST) PullRequest(ctx context.Context, repo Repo, number int) (PullRequ
 	}, nil
 }
 
+// MaxPatchBytes bounds the patch text kept for one pull request (SEC-FR-17). Each page is
+// already capped by MaxResponseBytes, but up to 30 pages are kept, so without a total a large
+// pull request could hold close to a gigabyte of patches the review would never render.
+const MaxPatchBytes = 64 << 20
+
+// changedFileJSON is one entry of the changed-files answer.
+type changedFileJSON struct {
+	Filename  string `json:"filename"`
+	Status    string `json:"status"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Patch     string `json:"patch"`
+}
+
 // PullRequestFiles lists every changed file of a pull request, following pages. The answer is
 // decoded verbatim (SEC-FR-15): go-gh's sanitizer would turn an escaped control byte in a patch
 // into printable caret notation, so the reviewer would see, and a suggestion would send back,
 // source that differs from the pull request. The UI renders patches with theme.SanitizeSource
-// and file names with theme.Sanitize, and file names stay exact for comment anchors.
+// and file names with theme.Sanitize, and file names stay exact for comment anchors. Once the
+// patches kept pass the patch budget, later files keep their names and counts but not their
+// patches (SEC-FR-17).
 func (c *REST) PullRequestFiles(ctx context.Context, repo Repo, number int) ([]ChangedFile, error) {
 	ctx = withVerbatimJSON(ctx)
 	var out []ChangedFile
+	budget := c.patchBudget
 	for page := 1; page <= maxFilePages; page++ {
-		var resp []struct {
-			Filename  string `json:"filename"`
-			Status    string `json:"status"`
-			Additions int    `json:"additions"`
-			Deletions int    `json:"deletions"`
-			Patch     string `json:"patch"`
-		}
+		var resp []changedFileJSON
 		path := fmt.Sprintf("%s/files?per_page=%d&page=%d", pullPath(repo, number), pageSize, page)
 		if err := c.do(ctx, http.MethodGet, path, nil, &resp); err != nil {
 			return nil, fmt.Errorf("list files of %s#%d: %w", repo, number, err)
 		}
 		for _, f := range resp {
-			out = append(out, ChangedFile(f))
+			var file ChangedFile
+			file, budget = keepWithinBudget(f, budget)
+			out = append(out, file)
 		}
 		if len(resp) < pageSize {
 			break
 		}
 	}
 	return out, nil
+}
+
+// keepWithinBudget converts f, dropping its patch when it doesn't fit in the remaining budget,
+// and returns what is left of the budget. A dropped patch empties the budget, so files after
+// it never show a diff while an earlier, larger one is missing.
+func keepWithinBudget(f changedFileJSON, budget int) (ChangedFile, int) {
+	file := ChangedFile{Filename: f.Filename, Status: f.Status, Additions: f.Additions, Deletions: f.Deletions}
+	switch {
+	case f.Patch == "":
+	case len(f.Patch) <= budget:
+		file.Patch = f.Patch
+		budget -= len(f.Patch)
+	default:
+		file.PatchOmitted = true
+		budget = 0
+	}
+	return file, budget
 }
 
 // SubmitReview sends a complete review (verdict, summary and line comments) in one request.

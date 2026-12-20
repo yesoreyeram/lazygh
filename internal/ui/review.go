@@ -45,6 +45,7 @@ type reviewModel struct {
 	deps   Deps
 	repo   github.Repo
 	number int
+	visit  int // which opening of a review this is; replies to other visits are ignored
 
 	loading bool
 	err     error
@@ -66,9 +67,9 @@ type reviewModel struct {
 	confirmDiscard bool
 }
 
-func newReview(deps Deps, repo github.Repo, number int) reviewModel {
+func newReview(deps Deps, repo github.Repo, number, visit int) reviewModel {
 	return reviewModel{
-		deps: deps, repo: repo, number: number,
+		deps: deps, repo: repo, number: number, visit: visit,
 		loading: true,
 		parsed:  map[int]parsedFile{},
 		draft:   review.NewDraft(""),
@@ -87,12 +88,12 @@ func newTextarea(placeholder string) textarea.Model {
 }
 
 func (m reviewModel) load() tea.Cmd {
-	deps, repo, number := m.deps, m.repo, m.number
+	deps, repo, number, visit := m.deps, m.repo, m.number, m.visit
 	return func() tea.Msg {
 		ctx, cancel := deps.ctx()
 		defer cancel()
 		detail, files, err := loadPullRequest(ctx, deps.Client, repo, number)
-		return prLoadedMsg{repo: repo, number: number, detail: detail, files: files, err: err}
+		return prLoadedMsg{visit: visit, detail: detail, files: files, err: err}
 	}
 }
 
@@ -129,12 +130,12 @@ func loadPullRequest(ctx context.Context, client github.Client, repo github.Repo
 }
 
 func (m reviewModel) submit(sub github.ReviewSubmission) tea.Cmd {
-	deps, repo, number := m.deps, m.repo, m.number
+	deps, repo, number, visit := m.deps, m.repo, m.number, m.visit
 	return func() tea.Msg {
 		ctx, cancel := deps.ctx()
 		defer cancel()
 		err := deps.Client.SubmitReview(ctx, repo, number, sub)
-		return reviewSubmittedMsg{event: sub.Event, comments: len(sub.Comments), err: err}
+		return reviewSubmittedMsg{visit: visit, event: sub.Event, comments: len(sub.Comments), err: err}
 	}
 }
 
@@ -146,8 +147,8 @@ func (m reviewModel) CapturesInput() bool {
 func (m reviewModel) Update(msg tea.Msg) (reviewModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case prLoadedMsg:
-		if msg.repo != m.repo || msg.number != m.number {
-			return m, nil
+		if msg.visit != m.visit {
+			return m, nil // the review was left and opened again while this loaded
 		}
 		m.loading, m.err = false, msg.err
 		if msg.err == nil {
@@ -157,6 +158,9 @@ func (m reviewModel) Update(msg tea.Msg) (reviewModel, tea.Cmd) {
 		}
 		return m, nil
 	case reviewSubmittedMsg:
+		if msg.visit != m.visit {
+			return m, nil
+		}
 		return m.handleSubmitted(msg)
 	case tea.KeyPressMsg:
 		switch m.mode {
@@ -513,6 +517,11 @@ func (m reviewModel) diffView(width, height int) string {
 	f := m.files[m.fileIdx]
 	title := fmt.Sprintf("%s · +%d −%d · file %d/%d", theme.Sanitize(f.Filename), f.Additions, f.Deletions, m.fileIdx+1, len(m.files))
 	rows := m.rows()
+	if f.PatchOmitted {
+		return theme.Panel(title, emptyState(
+			fmt.Sprintf("Diff not loaded: this pull request's diffs pass lazygh's %d MiB limit.", github.MaxPatchBytes>>20),
+			"Press o to open it in the browser."), width, height, true)
+	}
 	if f.Patch == "" {
 		return theme.Panel(title, emptyState("No diff to show: binary file or too large for GitHub to render. Press o to open in the browser."), width, height, true)
 	}
@@ -589,7 +598,7 @@ func (m reviewModel) editorView(width, height int) string {
 }
 
 func (m reviewModel) submitView(width, height int) string {
-	lines := []string{" " + theme.Key.Render(fmt.Sprintf("✎ %d pending comment(s)", m.draft.Len())) + theme.Muted.Render(" · reviewing "+shortSHA(m.draft.CommitID)), ""}
+	lines := []string{" " + theme.Key.Render(fmt.Sprintf("✎ %d pending comment(s)", m.draft.Len())) + theme.Muted.Render(" · reviewing "+theme.Sanitize(shortSHA(m.draft.CommitID))), ""}
 	for i, v := range verdicts {
 		mark, style := "( )", theme.Text
 		if i == m.verdict {

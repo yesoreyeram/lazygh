@@ -28,4 +28,5 @@ legacy `position`.
 | REV-NFR-04  | Files whose patch GitHub omits (binary or too large) show a clear placeholder.               | P0       | Done   |
 | REV-NFR-05  | The head SHA is checked again after the files load; a push in between restarts the load, so `commit_id` always matches the diff shown. | P0 | Done |
 | REV-NFR-06  | A suggestion reproduces the replaced line byte for byte, tabs included: the editor shows a tab as `⇥`, `tab` inserts one, and pasted tabs are kept; a literal `⇥` or `⧵` is escaped with `⧵` so every comment round-trips exactly. | P0 | Done |
-| REV-NFR-07  | Leaving a review (`esc`, `q`, `:` commands) with an unsent summary asks for confirmation, as it does for pending comments. | P1 | Done (#29) |
+| REV-NFR-07  | Leaving a review (`esc`, `q`, `:` commands including `:q`, `:quit` and `:exit`) with an unsent summary asks for confirmation, as it does for pending comments; `:q!` quits anyway. | P1 | Done (#29, #31) |
+| REV-NFR-08  | A review ignores replies (load, submit) meant for an earlier visit of the same pull request, and a second open while a review is open is ignored, so a slow reply never replaces a newer draft and `esc` always leaves the review. | P1 | Done (#31) |

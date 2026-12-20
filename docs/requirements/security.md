@@ -34,6 +34,7 @@ comments) in the user's terminal. Security requirements take priority over featu
 | SEC-FR-14  | An API response body over 32 MiB fails with an error instead of being read into memory: a larger declared `Content-Length` is refused before the body is read and a streamed body is cut off at the limit. Job logs keep their own tail limit (SEC-FR-09). | P1 | Done (#29) |
 | SEC-FR-15  | Patches keep their original bytes through JSON decoding: go-gh's response sanitizer must not turn escaped control bytes into printable caret notation before SEC-FR-12 renders them. Only the changed-files answer is decoded verbatim; every other answer stays sanitized by go-gh. | P1 | Done (#29) |
 | SEC-FR-16  | An error answer to a job log download (from the API or from log storage) over 1 MiB fails with an error instead of being read into memory: go-gh reads a whole error body to find its message, and the log client is outside SEC-FR-14's cap. Successful logs keep their tail limit (SEC-FR-09). | P1 | Done (#30) |
+| SEC-FR-17  | The patch text kept for one pull request is bounded to 64 MiB in total (SEC-FR-14 caps each page, but up to 30 pages are kept). Files past the budget keep their names and line counts, and the review says their diff passed lazygh's limit instead of blaming GitHub. | P1 | Done (#31) |
 
 ## Non-functional requirements
 
