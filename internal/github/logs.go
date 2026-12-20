@@ -13,6 +13,10 @@ import (
 // reported at the end of a log, so a longer log keeps its last MaxJobLogBytes.
 const MaxJobLogBytes = 4 << 20
 
+// MaxLogErrorBytes bounds the body of an error answer to a log download (SEC-FR-16). go-gh reads
+// a whole error body into memory to find its message, and GitHub's error messages are short.
+const MaxLogErrorBytes = 1 << 20
+
 // maxLogRedirects bounds the redirect chain of a log download: GitHub answers with one redirect
 // to short-lived storage.
 const maxLogRedirects = 2
@@ -48,7 +52,9 @@ func (c *REST) JobLog(ctx context.Context, repo Repo, jobID int64) (JobLog, erro
 // requests that carry no header of the API request. http.Client can't be left to follow them:
 // go-gh adds the token to every request for the configured host and its subdomains, so a
 // storage host such as logs.ghe.example.com would receive it (SEC-FR-09). Redirects are
-// followed only over https and at most maxLogRedirects times.
+// followed only over https and at most maxLogRedirects times. The body of a final answer that
+// isn't a success is capped at MaxLogErrorBytes (SEC-FR-16); a successful log is read through
+// readTail.
 type storageRedirects struct {
 	api     http.RoundTripper
 	storage http.RoundTripper
@@ -65,8 +71,13 @@ func (t storageRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		resp, err = t.storage.RoundTrip(next)
 	}
-	return resp, err
+	if err != nil || isSuccess(resp.StatusCode) {
+		return resp, err
+	}
+	return limitBody(resp, MaxLogErrorBytes)
 }
+
+func isSuccess(status int) bool { return status >= 200 && status < 300 }
 
 // storageRequest builds the credential-free GET for the redirect in resp, the hops-th one.
 func storageRequest(ctx context.Context, resp *http.Response, hops int) (*http.Request, error) {

@@ -308,3 +308,20 @@ func TestVerbatimJSONPassesErrors(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestTooLargeNamesTheLimit(t *testing.T) {
+	tests := []struct {
+		limit int64
+		want  string
+	}{
+		{MaxResponseBytes, "response too large: over 32 MiB"},
+		{MaxLogErrorBytes, "response too large: over 1 MiB"},
+		{16, "response too large: over 16 bytes"},
+	}
+	for _, tt := range tests {
+		err := tooLarge(tt.limit)
+		if err.Error() != tt.want || !errors.Is(err, ErrResponseTooLarge) {
+			t.Errorf("tooLarge(%d) = %q, want %q wrapping ErrResponseTooLarge", tt.limit, err, tt.want)
+		}
+	}
+}

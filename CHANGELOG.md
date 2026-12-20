@@ -55,6 +55,8 @@ All notable changes to this project are documented here. The format follows
   there (SEC-FR-13).
 - An API response larger than 32 MiB fails with an error instead of exhausting memory
   (SEC-FR-14).
+- A job log download that fails with an error body over 1 MiB now fails cleanly instead of
+  reading the whole body into memory (SEC-FR-16, #30).
 - Long status and error messages are no longer cut off in the footer at 80 columns; the
   breadcrumb gives way instead (TUI-NFR-06).
 - Leaving a review with an unsent summary now asks first, as it does for pending comments

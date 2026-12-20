@@ -54,6 +54,9 @@ internal/auth         token resolution and the redacting Token type
   redirect itself with a new request that carries no header of the API request, only over https
   and for at most two hops. The body is read with a bounded tail buffer (4 MiB): failures are at
   the end of a log.
+- **Job logs: capped error bodies.** The log client is outside the 32 MiB API cap because logs
+  are read through a tail-keeping reader. Its non-2xx answers, from the API or log storage, are
+  capped at 1 MiB, since go-gh reads a whole error body to find its message (SEC-FR-16).
 - **API redirects stay on the origin; bodies are capped.** The API client's `CheckRedirect`
   (`sameOriginRedirects`) follows a redirect only when scheme, host and port match the first
   request, so neither an https→http downgrade nor a subdomain receives the token (SEC-FR-13).

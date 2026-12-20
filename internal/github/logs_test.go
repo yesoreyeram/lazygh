@@ -176,3 +176,78 @@ func TestReadTailBoundsLongStreams(t *testing.T) {
 		t.Errorf("tail of %d bytes is not whole lines", len(got))
 	}
 }
+
+// statusTransport answers every request with status, a JSON body of n bytes and, when declare
+// is set, its Content-Length.
+type statusTransport struct {
+	status  int
+	n       int64
+	declare bool
+}
+
+func (s statusTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	length := int64(-1)
+	if s.declare {
+		length = s.n
+	}
+	return &http.Response{
+		StatusCode:    s.status,
+		Header:        http.Header{"Content-Type": {"application/json"}},
+		ContentLength: length,
+		Body:          io.NopCloser(io.LimitReader(repeatReader('a'), s.n)),
+		Request:       req,
+	}, nil
+}
+
+// TestStorageRedirectsCapsErrorBodies covers SEC-FR-16: go-gh reads a whole error body to find
+// its message, so error answers on the log client are capped, while successful logs are left
+// to readTail whatever their size.
+func TestStorageRedirectsCapsErrorBodies(t *testing.T) {
+	tests := []struct {
+		name     string
+		answer   statusTransport
+		wantErr  error // from RoundTrip
+		wantRead error // from reading the body
+	}{
+		{"declared oversized error", statusTransport{http.StatusInternalServerError, MaxLogErrorBytes + 1, true}, ErrResponseTooLarge, nil},
+		{"streamed oversized error", statusTransport{http.StatusForbidden, MaxLogErrorBytes + 1, false}, nil, ErrResponseTooLarge},
+		{"error within the cap", statusTransport{http.StatusNotFound, MaxLogErrorBytes, true}, nil, nil},
+		{"large successful log", statusTransport{http.StatusOK, 2 * MaxLogErrorBytes, false}, nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.github.com/x", nil)
+			resp, err := storageRedirects{api: tt.answer, storage: tt.answer}.RoundTrip(req)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("RoundTrip err = %v, want %v", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+			n, err := io.Copy(io.Discard, resp.Body)
+			if !errors.Is(err, tt.wantRead) {
+				t.Fatalf("read err = %v, want %v", err, tt.wantRead)
+			}
+			if tt.wantRead == nil && n != tt.answer.n {
+				t.Errorf("read %d bytes, want %d", n, tt.answer.n)
+			}
+		})
+	}
+}
+
+// TestJobLogOversizedErrorFails checks SEC-FR-16 end to end: a streamed error body over the cap
+// from the API makes JobLog fail instead of being read whole by go-gh.
+func TestJobLogOversizedErrorFails(t *testing.T) {
+	c, err := NewREST(Options{
+		Host: "github.com", Token: auth.NewToken("test-token"),
+		Transport: statusTransport{status: http.StatusInternalServerError, n: 64 * MaxLogErrorBytes},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.JobLog(context.Background(), Repo{"o", "r"}, 77)
+	if err == nil || !strings.Contains(err.Error(), "response too large: over 1 MiB") {
+		t.Fatalf("err = %v, want the response size error", err)
+	}
+}

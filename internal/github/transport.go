@@ -21,8 +21,17 @@ const MaxResponseBytes = 32 << 20
 // repository.
 const maxAPIRedirects = 5
 
-// ErrResponseTooLarge reports a response body over MaxResponseBytes.
-var ErrResponseTooLarge = fmt.Errorf("response larger than %d MiB", MaxResponseBytes>>20)
+// ErrResponseTooLarge reports a response body over its limit: MaxResponseBytes for API answers,
+// MaxLogErrorBytes for error answers to log downloads. Errors wrapping it name the limit.
+var ErrResponseTooLarge = errors.New("response too large")
+
+// tooLarge wraps ErrResponseTooLarge with the limit that was passed.
+func tooLarge(limit int64) error {
+	if limit >= 1<<20 && limit%(1<<20) == 0 {
+		return fmt.Errorf("%w: over %d MiB", ErrResponseTooLarge, limit>>20)
+	}
+	return fmt.Errorf("%w: over %d bytes", ErrResponseTooLarge, limit)
+}
 
 // errRedirectLeavesOrigin refuses a redirect to another scheme, host or port (SEC-FR-13).
 var errRedirectLeavesOrigin = errors.New("redirect leaves the API origin")
@@ -62,14 +71,21 @@ func (t limitedBodies) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if resp.ContentLength > t.limit {
+	return limitBody(resp, t.limit)
+}
+
+// limitBody caps the body of resp at limit bytes: a declared Content-Length over the limit
+// closes the body and fails with ErrResponseTooLarge, and otherwise reading fails with it once
+// more than limit bytes arrive.
+func limitBody(resp *http.Response, limit int64) (*http.Response, error) {
+	if resp.ContentLength > limit {
 		_ = resp.Body.Close()
-		return nil, ErrResponseTooLarge
+		return nil, tooLarge(limit)
 	}
 	resp.Body = &limitedBody{
-		r:     io.LimitReader(resp.Body, t.limit+1),
+		r:     io.LimitReader(resp.Body, limit+1),
 		c:     resp.Body,
-		limit: t.limit,
+		limit: limit,
 	}
 	return resp, nil
 }
@@ -86,7 +102,7 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 	n, err := b.r.Read(p)
 	b.read += int64(n)
 	if b.read > b.limit {
-		return n - int(b.read-b.limit), ErrResponseTooLarge
+		return n - int(b.read-b.limit), tooLarge(b.limit)
 	}
 	return n, err
 }
@@ -128,8 +144,7 @@ func (t verbatimJSON) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil || !wantsVerbatimJSON(req.Context()) {
 		return resp, err
 	}
-	success := resp.StatusCode >= 200 && resp.StatusCode < 300
-	if success && isJSONType(resp.Header.Get("Content-Type")) {
+	if isSuccess(resp.StatusCode) && isJSONType(resp.Header.Get("Content-Type")) {
 		resp.Header.Set("Content-Type", verbatimContentType)
 	}
 	return resp, nil
