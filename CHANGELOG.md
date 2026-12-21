@@ -47,9 +47,15 @@ All notable changes to this project are documented here. The format follows
   an `https://<host>/orgs/<org>/sso` page on the configured host (AUTH-FR-07).
 - Fine-grained PATs and GitHub App tokens are detected (no `X-OAuth-Scopes`): the footer warns at
   sign-in and the inbox explains that notifications need a classic token (AUTH-FR-08).
+- Multi-line comments: `v` in a review starts selecting lines (marked `┃`, footer `SELECT`),
+  `j`/`k` extend the selection, `c` comments on the whole range and `s` suggests a replacement
+  for every new line in it. The range stays inside one hunk and may run from removed to new
+  lines; the draft's preview names its lines, and `esc` cancels the selection (REV-FR-06, #32).
 
 ### Fixed
 
+- A delayed close from a review you already left can no longer close a review opened since
+  then and lose its draft (REV-NFR-08, #32).
 - A very large pull request no longer holds more than 64 MiB of diff text: files past that limit
   keep their names and line counts, and the review says their diff passed lazygh's limit
   (SEC-FR-17, #31).

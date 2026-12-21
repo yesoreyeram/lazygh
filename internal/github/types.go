@@ -111,12 +111,15 @@ const (
 	SideRight Side = "RIGHT" // added and context lines, new file numbering
 )
 
-// ReviewComment is a line comment inside a review.
+// ReviewComment is a line comment inside a review. A multi-line comment also names the first
+// line of its range (StartLine, StartSide); Line and Side are then its last line.
 type ReviewComment struct {
-	Path string `json:"path"`
-	Line int    `json:"line"`
-	Side Side   `json:"side"`
-	Body string `json:"body"`
+	Path      string `json:"path"`
+	StartLine int    `json:"start_line,omitempty"`
+	StartSide Side   `json:"start_side,omitempty"`
+	Line      int    `json:"line"`
+	Side      Side   `json:"side"`
+	Body      string `json:"body"`
 }
 
 // ReviewSubmission is one review sent in a single request.

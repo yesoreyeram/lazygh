@@ -29,3 +29,29 @@ func FuzzParsePatch(f *testing.F) {
 		}
 	})
 }
+
+// FuzzSpanAnchor: any selection of any patch yields either an error or a range GitHub accepts,
+// with both ends on commentable rows.
+func FuzzSpanAnchor(f *testing.F) {
+	f.Add(samplePatch, 0, 9)
+	f.Add("@@ -1,3 +1,3 @@\n+a\n-b\n c", 1, 3)
+	f.Add("@@ -1 +1 @@\n-a\n@@ -9 +9 @@\n+b", 1, 3)
+	f.Add("@@ -1,99999999999999999999 +1 @@\n a\n b", -5, 99)
+	f.Fuzz(func(t *testing.T, patch string, from, to int) {
+		rows, _ := Parse(patch, 200)
+		span, err := SpanAnchor(rows, from, to)
+		if err != nil {
+			return
+		}
+		if span.Line <= 0 || (span.Side != "LEFT" && span.Side != "RIGHT") {
+			t.Fatalf("invalid end %+v", span)
+		}
+		switch {
+		case span.StartLine == 0 && span.StartSide == "":
+		case span.StartSide == span.Side && span.StartLine > 0 && span.StartLine < span.Line:
+		case span.StartSide == "LEFT" && span.Side == "RIGHT" && span.StartLine > 0:
+		default:
+			t.Fatalf("range GitHub would refuse: %+v", span)
+		}
+	})
+}

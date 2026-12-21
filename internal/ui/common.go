@@ -205,8 +205,11 @@ type openReviewMsg struct {
 	number int
 }
 
-// closeReviewMsg asks the app to leave the review screen; refresh reloads the lists.
+// closeReviewMsg asks the app to leave the review screen; refresh reloads the lists. It names
+// the review visit that asked, because the close is delivered asynchronously: a close from an
+// earlier visit must not close a review opened since then (REV-NFR-08).
 type closeReviewMsg struct {
+	visit   int
 	refresh bool
 }
 

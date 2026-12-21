@@ -470,3 +470,27 @@ func TestOmittedPatchExplainsItself(t *testing.T) {
 		h.assertView("huge.sql", "Diff not loaded: this pull request's diffs pass lazygh's 64 MiB limit.", "Press o to open it in the browser.")
 	}
 }
+
+// TestDelayedCloseFromAnEarlierVisitIsIgnored: closing is asynchronous, so a close (or the
+// close that follows a submission) from an earlier visit can arrive after another review
+// opened; it must not close that review or lose its draft.
+func TestDelayedCloseFromAnEarlierVisitIsIgnored(t *testing.T) {
+	for _, stale := range []closeReviewMsg{{visit: 1}, {visit: 1, refresh: true}} {
+		t.Run(map[bool]string{false: "close", true: "submitted"}[stale.refresh], func(t *testing.T) {
+			h := newHarness(t, sampleFake())
+			h.key("enter")
+			h.key("esc")
+			h.key("enter")
+			h.key("j")
+			h.key("c")
+			h.typeText("note")
+			h.key("ctrl+s")
+			h.send(stale)
+			h.assertView("REVIEW", "main.go")
+			h.key("esc")
+			h.assertView("1 pending comment(s) will be discarded")
+			h.send(closeReviewMsg{visit: 2})
+			h.assertView("Inbox (2 unread)")
+		})
+	}
+}

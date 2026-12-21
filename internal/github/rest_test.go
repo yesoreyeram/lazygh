@@ -342,7 +342,10 @@ func TestSubmitReviewSendsOneRequest(t *testing.T) {
 	c, fake := newTestClient(t, map[string]string{"POST /repos/o/r/pulls/9/reviews": `{"id":1}`})
 	review := ReviewSubmission{
 		CommitID: "abc", Event: EventRequestChanges, Body: "Please fix",
-		Comments: []ReviewComment{{Path: "a.go", Line: 4, Side: SideRight, Body: "nit"}},
+		Comments: []ReviewComment{
+			{Path: "a.go", Line: 4, Side: SideRight, Body: "nit"},
+			{Path: "a.go", StartLine: 2, StartSide: SideLeft, Line: 6, Side: SideRight, Body: "range"},
+		},
 	}
 	if err := c.SubmitReview(context.Background(), Repo{"o", "r"}, 9, review); err != nil {
 		t.Fatal(err)
@@ -354,10 +357,22 @@ func TestSubmitReviewSendsOneRequest(t *testing.T) {
 	if sent["event"] != "REQUEST_CHANGES" || sent["commit_id"] != "abc" {
 		t.Errorf("sent %v", sent)
 	}
+	if got := fake.last(); got.Method != http.MethodPost || got.Path != "/repos/o/r/pulls/9/reviews" {
+		t.Errorf("request = %s %s", got.Method, got.Path)
+	}
 	comments, _ := sent["comments"].([]any)
-	first, _ := comments[0].(map[string]any)
-	if len(comments) != 1 || first["side"] != "RIGHT" || first["line"] != float64(4) {
-		t.Errorf("comments = %v", sent["comments"])
+	if len(comments) != 2 {
+		t.Fatalf("comments = %v", sent["comments"])
+	}
+	single, _ := comments[0].(map[string]any)
+	_, hasStart := single["start_line"]
+	_, hasStartSide := single["start_side"]
+	if single["side"] != "RIGHT" || single["line"] != float64(4) || hasStart || hasStartSide {
+		t.Errorf("single-line comment = %v, want line and side only", single)
+	}
+	multi, _ := comments[1].(map[string]any)
+	if multi["start_line"] != float64(2) || multi["start_side"] != "LEFT" || multi["line"] != float64(6) || multi["side"] != "RIGHT" {
+		t.Errorf("multi-line comment = %v", multi)
 	}
 }
 

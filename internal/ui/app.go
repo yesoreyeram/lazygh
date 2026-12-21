@@ -172,7 +172,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.status = ""
 		return a, a.review.load()
 	case closeReviewMsg:
-		return a.closeReview(msg.refresh)
+		return a.closeReview(msg)
 	case rerunDoneMsg:
 		return a.handleRerunDone(msg)
 	case tea.KeyPressMsg:
@@ -235,10 +235,14 @@ func (a App) handleViewer(msg viewerLoadedMsg) (tea.Model, tea.Cmd) {
 	return a, nil
 }
 
-func (a App) closeReview(refresh bool) (tea.Model, tea.Cmd) {
-	a.hasReview = false
-	a.screen = a.back
-	if !refresh {
+// closeReview leaves the review the message names. A close from an earlier visit leaves the
+// open review alone, but its refresh still runs: the submitted review changed the lists.
+func (a App) closeReview(msg closeReviewMsg) (tea.Model, tea.Cmd) {
+	if a.hasReview && msg.visit == a.review.visit {
+		a.hasReview = false
+		a.screen = a.back
+	}
+	if !msg.refresh {
 		return a, nil
 	}
 	var inboxCmd tea.Cmd

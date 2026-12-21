@@ -56,10 +56,15 @@ type reviewModel struct {
 	fileIdx int
 	cursor  listCursor
 	draft   *review.Draft
+	// selecting is true while `v` extends a range of rows from selectFrom to the cursor
+	// (REV-FR-06).
+	selecting  bool
+	selectFrom int
 
 	mode           reviewMode
 	editor         textarea.Model
 	editAnchor     review.Anchor
+	editStart      review.Start // first line of a multi-line comment being edited
 	verdict        int
 	summary        textarea.Model
 	submitting     bool
@@ -216,7 +221,13 @@ func (m reviewModel) handleSubmitted(msg reviewSubmittedMsg) (reviewModel, tea.C
 		text += fmt.Sprintf(" with %d comment(s)", msg.comments)
 	}
 	m.mode = modeBrowse
-	return m, tea.Batch(infoStatus(text), func() tea.Msg { return closeReviewMsg{refresh: true} })
+	return m, tea.Batch(infoStatus(text), m.closeCmd(true))
+}
+
+// closeCmd asks the app to leave this visit of the review.
+func (m reviewModel) closeCmd(refresh bool) tea.Cmd {
+	visit := m.visit
+	return func() tea.Msg { return closeReviewMsg{visit: visit, refresh: refresh} }
 }
 
 func verdictDone(e github.ReviewEvent) string {
@@ -234,10 +245,14 @@ func (m reviewModel) updateBrowse(key string) (reviewModel, tea.Cmd) {
 	if key != "esc" && key != "q" {
 		m.confirmDiscard = false
 	}
+	if m.selecting && (key == "esc" || key == "v") {
+		m.selecting = false
+		return m, infoStatus("selection cancelled")
+	}
 	if m.loading || m.err != nil {
 		switch {
 		case key == "esc" || key == "q":
-			return m, func() tea.Msg { return closeReviewMsg{} }
+			return m, m.closeCmd(false)
 		case key == "R" && !m.loading:
 			m.loading, m.err = true, nil
 			return m, m.load()
@@ -253,6 +268,8 @@ func (m reviewModel) updateBrowse(key string) (reviewModel, tea.Cmd) {
 		return m.selectFile(m.fileIdx + 1), nil
 	case "[", "p":
 		return m.selectFile(m.fileIdx - 1), nil
+	case "v":
+		return m.startSelection()
 	case "c":
 		return m.startEdit(false)
 	case "s":
@@ -275,7 +292,7 @@ func (m reviewModel) updateBrowse(key string) (reviewModel, tea.Cmd) {
 			m.confirmDiscard = true
 			return m, infoStatus(warning + " will be discarded. Press esc again to leave, S to submit.")
 		}
-		return m, func() tea.Msg { return closeReviewMsg{} }
+		return m, m.closeCmd(false)
 	}
 	return m, nil
 }
@@ -301,6 +318,7 @@ func (m reviewModel) selectFile(i int) reviewModel {
 	}
 	m.fileIdx = max(0, min(i, len(m.files)-1))
 	m.cursor = listCursor{}
+	m.selecting = false
 	// Start on the first commentable row rather than the hunk header.
 	for i, r := range m.rows() {
 		if r.Commentable() {
@@ -311,31 +329,88 @@ func (m reviewModel) selectFile(i int) reviewModel {
 	return m
 }
 
+// startSelection begins a range of rows at the cursor for a multi-line comment (REV-FR-06).
+func (m reviewModel) startSelection() (reviewModel, tea.Cmd) {
+	if _, ok := m.anchor(); !ok {
+		return m, infoStatus("start a selection on an added, removed or unchanged line")
+	}
+	m.selecting, m.selectFrom = true, m.cursor.pos
+	return m, infoStatus("selecting lines: j/k extend · c comment · s suggest · esc cancel")
+}
+
+// selection is the range of rows between the selection's start and the cursor, in order.
+func (m reviewModel) selection() (from, to int) {
+	return min(m.selectFrom, m.cursor.pos), max(m.selectFrom, m.cursor.pos)
+}
+
+// target is where a comment started now goes: the selected range while selecting, otherwise
+// the cursor line, keeping the range of a multi-line comment that already ends there.
+func (m reviewModel) target() (review.Anchor, review.Start, error) {
+	if !m.selecting {
+		a, ok := m.anchor()
+		if !ok {
+			return review.Anchor{}, review.Start{}, errors.New("this line can't take a comment; move to an added, removed or unchanged line")
+		}
+		existing, _ := m.draft.Get(a)
+		return a, existing.Start, nil
+	}
+	from, to := m.selection()
+	span, err := diff.SpanAnchor(m.rows(), from, to)
+	if err != nil {
+		return review.Anchor{}, review.Start{}, err
+	}
+	a := review.Anchor{Path: m.files[m.fileIdx].Filename, Line: span.Line, Side: span.Side}
+	return a, review.Start{Line: span.StartLine, Side: span.StartSide}, nil
+}
+
 func (m reviewModel) startEdit(suggestion bool) (reviewModel, tea.Cmd) {
-	a, ok := m.anchor()
-	if !ok {
-		return m, infoStatus("this line can't take a comment; move to an added, removed or unchanged line")
+	a, start, err := m.target()
+	if err != nil {
+		return m, infoStatus(err.Error())
 	}
-	body, exists := m.draft.Get(a)
-	if suggestion {
-		if a.Side != github.SideRight {
-			return m, infoStatus("suggestions replace new lines; use c to comment on a removed line")
+	existing, exists := m.draft.Get(a)
+	body := existing.Body
+	if suggestion && !exists {
+		where := "on this line"
+		if start.Line > 0 {
+			where = "in these lines"
 		}
-		if !exists {
-			// The textarea renders its value as is, so remote patch text must be safe to print
-			// (SEC-FR-01). A line with control or hidden characters can't be both safe and
-			// unchanged, and a suggestion that silently drops them would rewrite code the
-			// reviewer never saw, so it is refused (SEC-FR-12). Tabs are part of the code.
-			code := m.rows()[m.cursor.pos].Text
-			if !theme.SanitizesCleanly(code) {
-				return m, infoStatus("control characters on this line; use c to comment")
-			}
-			body = review.SuggestionBody(code)
+		if a.Side != github.SideRight || (start.Line > 0 && start.Side != github.SideRight) {
+			return m, infoStatus("suggestions replace new lines; use c to comment on removed lines")
 		}
+		code, ok := m.newLines(start, a)
+		if !ok {
+			return m, infoStatus("control characters " + where + "; use c to comment")
+		}
+		body = review.SuggestionBody(code)
 	}
-	m.mode, m.editAnchor = modeEdit, a
+	// The selection stays marked while the comment is written; esc returns to it.
+	m.mode, m.editAnchor, m.editStart = modeEdit, a, start
 	m.editor.SetValue(toEditor(body))
 	return m, m.editor.Focus()
+}
+
+// newLines is the head-side text a suggestion from start to a replaces, one line per row. The
+// textarea renders its value as is, so remote patch text must be safe to print (SEC-FR-01). A
+// line with control or hidden characters can't be both safe and unchanged, and a suggestion
+// that silently drops them would rewrite code the reviewer never saw, so ok is false then
+// (SEC-FR-12). Tabs are part of the code.
+func (m reviewModel) newLines(start review.Start, a review.Anchor) (code string, ok bool) {
+	first := a.Line
+	if start.Line > 0 {
+		first = start.Line
+	}
+	var lines []string
+	for _, r := range m.rows() {
+		if r.Kind == diff.KindDel || r.NewLine < first || r.NewLine > a.Line || !r.Commentable() {
+			continue
+		}
+		if !theme.SanitizesCleanly(r.Text) {
+			return "", false
+		}
+		lines = append(lines, r.Text)
+	}
+	return strings.Join(lines, "\n"), true
 }
 
 func (m reviewModel) updateEditor(msg tea.KeyPressMsg) (reviewModel, tea.Cmd) {
@@ -348,8 +423,10 @@ func (m reviewModel) updateEditor(msg tea.KeyPressMsg) (reviewModel, tea.Cmd) {
 		m.editor.InsertString(tabMarker)
 		return m, nil
 	case "ctrl+s":
-		m.draft.Put(m.editAnchor, fromEditor(m.editor.Value()))
-		m.mode = modeBrowse
+		if err := m.draft.Put(m.editAnchor, review.Comment{Start: m.editStart, Body: fromEditor(m.editor.Value())}); err != nil {
+			return m, infoStatus(err.Error())
+		}
+		m.mode, m.selecting = modeBrowse, false
 		m.editor.Blur()
 		return m, infoStatus(fmt.Sprintf("%d pending comment(s) · S to submit", m.draft.Len()))
 	}
@@ -423,9 +500,11 @@ func (m reviewModel) Mode() string {
 		return "COMMENT"
 	case modeSubmit:
 		return "SUBMIT"
-	default:
-		return "REVIEW"
 	}
+	if m.selecting {
+		return "SELECT"
+	}
+	return "REVIEW"
 }
 
 func (m reviewModel) Hints() []theme.Hint {
@@ -438,7 +517,10 @@ func (m reviewModel) Hints() []theme.Hint {
 	if m.err != nil {
 		return []theme.Hint{{Key: "R", Desc: "retry"}, {Key: "esc", Desc: "back"}}
 	}
-	return []theme.Hint{{Key: "c", Desc: "comment"}, {Key: "s", Desc: "suggest"}, {Key: "x", Desc: "delete draft"}, {Key: "]/[", Desc: "file"}, {Key: "S", Desc: "submit"}, {Key: "o", Desc: "browser"}, {Key: "esc", Desc: "back"}}
+	if m.selecting {
+		return []theme.Hint{{Key: "j/k", Desc: "extend"}, {Key: "c", Desc: "comment lines"}, {Key: "s", Desc: "suggest lines"}, {Key: "esc", Desc: "cancel selection"}}
+	}
+	return []theme.Hint{{Key: "c", Desc: "comment"}, {Key: "s", Desc: "suggest"}, {Key: "v", Desc: "select lines"}, {Key: "x", Desc: "delete draft"}, {Key: "]/[", Desc: "file"}, {Key: "S", Desc: "submit"}, {Key: "o", Desc: "browser"}, {Key: "esc", Desc: "back"}}
 }
 
 // ---------- view ----------
@@ -547,53 +629,76 @@ func (m reviewModel) diffLines(path string, rows []diff.Row, width int) ([]strin
 		if i == m.cursor.pos {
 			cursorLine = len(lines)
 		}
-		var body string
+		var c review.Comment
+		var a review.Anchor
 		var hasDraft bool
 		if line, side, ok := r.Anchor(); ok {
-			body, hasDraft = m.draft.Get(review.Anchor{Path: path, Line: line, Side: side})
+			a = review.Anchor{Path: path, Line: line, Side: side}
+			c, hasDraft = m.draft.Get(a)
 		}
-		lines = append(lines, m.diffRow(r, hasDraft, i == m.cursor.pos, width))
-		if hasDraft {
-			for _, l := range commentPreview(body, 3) {
-				lines = append(lines, theme.Key.Render(theme.Truncate("            │ "+l, width)))
-			}
+		lines = append(lines, m.diffRow(r, rowMarks{draft: hasDraft, cursor: i == m.cursor.pos, selected: m.inSelection(i)}, width))
+		if !hasDraft {
+			continue
+		}
+		preview := commentPreview(c.Body, 3)
+		if c.Start.Line > 0 {
+			preview = append([]string{"on " + lineLabel(a, c.Start)}, preview...)
+		}
+		for _, l := range preview {
+			lines = append(lines, theme.Key.Render(theme.Truncate("            │ "+l, width)))
 		}
 	}
 	return lines, cursorLine
 }
 
-func (m reviewModel) diffRow(r diff.Row, hasDraft, selected bool, width int) string {
-	gutter := fmt.Sprintf("%4s %4s ", lineNo(r.OldLine), lineNo(r.NewLine))
+// inSelection reports whether row i is inside the range being selected.
+func (m reviewModel) inSelection(i int) bool {
+	if !m.selecting {
+		return false
+	}
+	from, to := m.selection()
+	return i >= from && i <= to
+}
+
+// rowMarks are the states a diff row shows with a glyph, so none relies on colour alone.
+type rowMarks struct {
+	draft    bool // a drafted comment ends on this row (✎)
+	cursor   bool // the cursor is on this row (highlighted)
+	selected bool // the row is inside the range being selected (┃)
+}
+
+func (m reviewModel) diffRow(r diff.Row, marks rowMarks, width int) string {
+	selMark := " "
+	if marks.selected {
+		selMark = "┃"
+	}
+	gutter := theme.Muted.Render(fmt.Sprintf("%4s %4s", lineNo(r.OldLine), lineNo(r.NewLine))) + theme.Key.Render(selMark)
 	marker := " "
-	if hasDraft {
+	if marks.draft {
 		marker = "✎"
 	}
 	text := theme.SanitizeSource(r.Text) // show control bytes, never hide source (SEC-FR-12)
 	var line string
 	switch r.Kind {
 	case diff.KindAdd:
-		line = theme.Muted.Render(gutter) + theme.Key.Render(marker) + theme.Added.Render(theme.Pad("+"+text, width-11))
+		line = gutter + theme.Key.Render(marker) + theme.Added.Render(theme.Pad("+"+text, width-11))
 	case diff.KindDel:
-		line = theme.Muted.Render(gutter) + theme.Key.Render(marker) + theme.Removed.Render(theme.Pad("-"+text, width-11))
+		line = gutter + theme.Key.Render(marker) + theme.Removed.Render(theme.Pad("-"+text, width-11))
 	case diff.KindContext:
-		line = theme.Muted.Render(gutter) + theme.Key.Render(marker) + " " + text
+		line = gutter + theme.Key.Render(marker) + " " + text
 	case diff.KindHunk:
 		line = theme.Info.Render(text)
 	default:
 		line = theme.Muted.Render(text)
 	}
-	if selected {
+	if marks.cursor {
 		return theme.Highlight(line, width)
 	}
 	return theme.Truncate(line, width)
 }
 
 func (m reviewModel) editorView(width, height int) string {
-	side := "new"
-	if m.editAnchor.Side == github.SideLeft {
-		side = "old"
-	}
-	title := fmt.Sprintf("Comment · %s:%d (%s)", theme.Sanitize(m.editAnchor.Path), m.editAnchor.Line, side)
+	title := fmt.Sprintf("Comment · %s:%s", theme.Sanitize(m.editAnchor.Path), lineLabel(m.editAnchor, m.editStart))
 	return theme.Panel(title, m.editor.View()+"\n"+" "+theme.Hints(m.Hints(), width-4), width, height, true)
 }
 
@@ -617,6 +722,27 @@ func (m reviewModel) submitView(width, height int) string {
 	}
 	lines = append(lines, " "+theme.Hints(m.Hints(), width-4))
 	return theme.Panel("Submit review · "+m.Title(), strings.Join(lines, "\n"), width, height, true)
+}
+
+// lineLabel names the lines a comment covers: "12 (new)", "10–12 (new)" or, for a range from
+// removed to new lines, "10 (old) – 12 (new)".
+func lineLabel(a review.Anchor, start review.Start) string {
+	end := fmt.Sprintf("%d (%s)", a.Line, sideWord(a.Side))
+	switch {
+	case start.Line == 0:
+		return end
+	case start.Side == a.Side:
+		return fmt.Sprintf("%d–%s", start.Line, end)
+	default:
+		return fmt.Sprintf("%d (%s) – %s", start.Line, sideWord(start.Side), end)
+	}
+}
+
+func sideWord(s github.Side) string {
+	if s == github.SideLeft {
+		return "old"
+	}
+	return "new"
 }
 
 func commentPreview(body string, maxLines int) []string {
