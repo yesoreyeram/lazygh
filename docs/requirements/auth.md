@@ -13,11 +13,12 @@ or GitHub App tokens.
 | AUTH-FR-03  | Validate the token on start (`GET /user`), show the login in the header, and fail with an actionable message.                 | P0       | Done   |
 | AUTH-FR-04  | Read granted scopes (`X-OAuth-Scopes`) and warn when `repo`, `read:org` or `notifications` is missing.                       | P0       | Done   |
 | AUTH-FR-05  | OAuth device flow login inside the TUI when no token is found.                                                                | P1       | Todo   |
-| AUTH-FR-06  | `:ctx` view to switch between hosts and accounts.                                                                             | P1       | Todo   |
+| AUTH-FR-06  | `:ctx` view to switch between hosts; `LAZYGH_TOKEN` is never sent to a host other than the one lazygh started on.           | P1       | Done (#33) |
 | AUTH-FR-07  | Detect SAML SSO enforcement (`X-GitHub-SSO`) and show the authorization link.                                                 | P1       | Done (#28) |
 | AUTH-FR-08  | Detect fine-grained PATs and GitHub App tokens (no `X-OAuth-Scopes` header) and explain that the inbox needs a classic token. | P1       | Done (#28) |
 | AUTH-FR-09  | `o` on an SSO refusal opens the validated authorization link in the browser (long links are cut off at 80 columns).           | P2       | Todo   |
 | AUTH-FR-10  | Note in PR lists when results are hidden by SAML SSO (`X-GitHub-SSO: partial-results`).                                       | P1       | Todo   |
+| AUTH-FR-11  | `:ctx` also switches between several gh accounts logged in to one host.                                                       | P2       | Todo   |
 
 ## Non-functional requirements
 

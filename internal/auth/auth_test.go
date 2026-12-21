@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -234,6 +235,61 @@ func TestHasScope(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := HasScope(tt.granted, tt.want); got != tt.has {
 				t.Errorf("HasScope(%v, %q) = %v, want %v", tt.granted, tt.want, got, tt.has)
+			}
+		})
+	}
+}
+
+func TestHosts(t *testing.T) {
+	tests := []struct {
+		name    string
+		known   []string
+		current string
+		want    []string
+	}{
+		{name: "current only", current: "github.com", want: []string{"github.com"}},
+		{name: "sorted and deduplicated", known: []string{"ghe.example.com", "github.com", "GitHub.com"}, current: "github.com", want: []string{"ghe.example.com", "github.com"}},
+		{name: "canonical form", known: []string{"https://GHE.example.com/"}, current: "github.com", want: []string{"ghe.example.com", "github.com"}},
+		{name: "invalid entries dropped", known: []string{"github.com@evil.example", "", "a b", "ghe.example.com:8443"}, current: "github.com", want: []string{"ghe.example.com:8443", "github.com"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := Resolver{GHKnownHosts: func() []string { return tt.known }}
+			if got := r.Hosts(tt.current); !slices.Equal(got, tt.want) {
+				t.Errorf("Hosts() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveSwitchKeepsEnvTokenOnItsHost(t *testing.T) {
+	ghTokens := map[string]string{"ghe.example.com": "ghe-token"}
+	r := Resolver{
+		Getenv:  func(k string) string { return map[string]string{EnvVar: secret}[k] },
+		GHToken: func(h string) (string, string) { return ghTokens[h], "keyring" },
+	}
+	tests := []struct {
+		name, host, wantSource, wantToken string
+		wantErr                           bool
+	}{
+		{name: "start host uses the env token", host: "github.com", wantSource: EnvVar, wantToken: secret},
+		{name: "other host uses gh's token", host: "ghe.example.com", wantSource: "keyring", wantToken: "ghe-token"},
+		{name: "other host without a gh token fails", host: "other.example.com", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			creds, err := r.ResolveSwitch(tt.host, "github.com")
+			if tt.wantErr {
+				if !errors.Is(err, ErrNoToken) {
+					t.Fatalf("err = %v, want ErrNoToken", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if creds.Source != tt.wantSource || creds.Token.Value() != tt.wantToken || creds.Host != tt.host {
+				t.Errorf("got %s from %s for %s", creds.Token, creds.Source, creds.Host)
 			}
 		})
 	}

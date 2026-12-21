@@ -81,5 +81,11 @@ internal/auth         token resolution and the redacting Token type
   Matching runs on sanitised, lower-cased text, so escape sequences can't make a row match.
 - **Bodiless answers aren't decoded.** Requests without a response target (re-runs answer
   `201` with no body, mark-read `205`) only drain the body; go-gh would fail to decode it.
+- **Switching hosts restarts the program.** `:ctx` (AUTH-FR-06) resolves the chosen host's token
+  in a `tea.Cmd` (gh's config and the keyring are I/O), then the app quits with `App.Next()` set
+  and `main` starts a fresh program on the new client. Nothing survives the switch, so a reply
+  from the previous host can never land in the new session. `auth.Resolver.ResolveSwitch` uses
+  `LAZYGH_TOKEN` only for the start host; other hosts get gh's per-host token or an error.
+  Hosts from gh's config pass `auth.ParseHost`, and invalid entries are dropped.
 - **Hidden characters are made visible.** `theme.Sanitize` also replaces bidirectional controls
   and invisible format characters with `<U+XXXX>` markers, so a diff can't reorder or hide code.

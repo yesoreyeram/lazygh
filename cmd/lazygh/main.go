@@ -14,7 +14,6 @@ import (
 	"github.com/cli/go-gh/v2/pkg/browser"
 
 	"github.com/yesoreyeram/lazygh/internal/auth"
-	"github.com/yesoreyeram/lazygh/internal/github"
 	"github.com/yesoreyeram/lazygh/internal/ui"
 	"github.com/yesoreyeram/lazygh/internal/version"
 )
@@ -47,32 +46,41 @@ func run(args []string) error {
 		Getenv:        os.Getenv,
 		GHToken:       ghauth.TokenForHost,
 		GHDefaultHost: ghauth.DefaultHost,
+		GHKnownHosts:  ghauth.KnownHosts,
 	}
 	apiHost, err := resolver.Host(*host)
 	if err != nil {
 		return err
 	}
-	creds, err := resolver.Resolve(apiHost)
-	if err != nil {
-		return err
-	}
-	client, err := github.NewREST(github.Options{Host: creds.Host, Token: creds.Token, Timeout: requestTimeout})
+	contexts := hostContexts{resolver: resolver, startHost: apiHost, timeout: requestTimeout}
+	client, err := contexts.Connect(apiHost)
 	if err != nil {
 		return err
 	}
 
 	// The browser launcher's own output would corrupt the TUI, so discard it.
 	launcher := browser.New("", io.Discard, io.Discard)
-	app := ui.New(ui.Deps{
+	deps := ui.Deps{
 		Client:         client,
-		Host:           creds.Host,
+		Host:           apiHost,
 		OpenURL:        launcher.Browse,
 		Now:            time.Now,
 		RequestTimeout: requestTimeout,
-	}, version.Version)
-
-	if _, err := tea.NewProgram(app).Run(); err != nil {
-		return fmt.Errorf("run TUI: %w", err)
+		Contexts:       contexts,
 	}
-	return nil
+	return runSessions(deps, runProgram)
+}
+
+// runProgram runs the TUI until it quits and reports the host chosen with :ctx, if any.
+func runProgram(deps ui.Deps) (ui.Switch, bool, error) {
+	final, err := tea.NewProgram(ui.New(deps, version.Version)).Run()
+	if err != nil {
+		return ui.Switch{}, false, fmt.Errorf("run TUI: %w", err)
+	}
+	app, ok := final.(ui.App)
+	if !ok {
+		return ui.Switch{}, false, nil
+	}
+	next, switched := app.Next()
+	return next, switched, nil
 }

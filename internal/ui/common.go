@@ -27,6 +27,8 @@ type Deps struct {
 	Now func() time.Time
 	// RequestTimeout bounds every API call started by the UI.
 	RequestTimeout time.Duration
+	// Contexts lists and connects to the hosts :ctx switches between; nil disables :ctx.
+	Contexts Contexts
 }
 
 func (d Deps) ctx() (context.Context, context.CancelFunc) {

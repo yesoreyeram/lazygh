@@ -25,7 +25,8 @@ type harness struct {
 	quit   bool
 }
 
-func newHarness(t *testing.T, fake *github.Fake) *harness {
+// newHarness starts the app on github.com with fake; options adjust its dependencies.
+func newHarness(t *testing.T, fake *github.Fake, options ...func(*Deps)) *harness {
 	t.Helper()
 	h := &harness{t: t, fake: fake}
 	deps := Deps{
@@ -33,6 +34,9 @@ func newHarness(t *testing.T, fake *github.Fake) *harness {
 		Host:    "github.com",
 		Now:     func() time.Time { return testNow },
 		OpenURL: func(u string) error { h.opened = append(h.opened, u); return nil },
+	}
+	for _, option := range options {
+		option(&deps)
 	}
 	app := New(deps, "test")
 	h.app = app

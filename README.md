@@ -24,7 +24,8 @@ lazygh reuses your existing credentials, in this order:
 
 The token needs the `repo`, `read:org` and `notifications` scopes. Fine-grained tokens can't read
 notifications, so use `gh auth login` or a classic token. For GitHub Enterprise Server pass
-`--host ghe.example.com` (or set `GH_HOST`).
+`--host ghe.example.com` (or set `GH_HOST`), or switch hosts inside lazygh with `:ctx`.
+`LAZYGH_TOKEN` is only used for the host lazygh starts on; other hosts use gh's login for them.
 
 ## Screens and keys
 
@@ -36,6 +37,7 @@ notifications, so use `gh auth login` or a classic token. For GitHub Enterprise 
 | Submit review     | `S` in review         | `tab` cycle approve / request changes / comment · type a summary · `ctrl+s` send |
 | Workflow runs     | `:runs` or `:runs owner/repo` | runs of the selected PR's head commit (or the repository) · `enter` jobs · `r` re-run (asks: failed or all jobs) · `o` browser · `R` refresh · `esc` back |
 | Jobs and steps    | `enter` on a run              | jobs with their steps, state and duration · cursor starts on the failed step · `f`/`F` next/previous failure · `r` re-run the run or the selected job (asks first) · `enter` log · `o` browser at the step · `R` refresh · `esc` runs |
+| Contexts          | `:ctx` or `:ctx host`         | the hosts gh is logged in to, the current one marked `● current` · `enter` switches lazygh to the host (every screen starts over; a pending review blocks it) · `R` refresh · `esc` back |
 | Job log           | `enter` on a job or step      | the job's log, opened at the step's first error · a running job's log refreshes every 10 s and stays at its end (`G` resumes following) · errors `✗`, warnings `!`, groups `▸`, commands `$` · `n`/`N` next/previous error · `g`/`G` top/end · `o` browser · `R` refresh · `esc` jobs |
 
 Everywhere: `:` command bar · `?` help · `esc` back · `q` or `:q` quit (both ask you to submit or

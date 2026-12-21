@@ -32,6 +32,9 @@ type Resolver struct {
 	GHToken func(host string) (token, source string)
 	// GHDefaultHost returns gh's default host (auth.DefaultHost from go-gh in production).
 	GHDefaultHost func() (host, source string)
+	// GHKnownHosts lists the hosts gh has credentials for (auth.KnownHosts from go-gh in
+	// production). It feeds the :ctx host list (AUTH-FR-06).
+	GHKnownHosts func() []string
 }
 
 // Host picks the host: the flag value, then GH_HOST, then gh's default, then github.com. The
@@ -67,7 +70,12 @@ func (r Resolver) hostCandidates(flagHost string) []hostSource {
 
 // Resolve returns credentials for host, trying LAZYGH_TOKEN first and then gh's sources.
 func (r Resolver) Resolve(host string) (Credentials, error) {
-	if r.Getenv != nil {
+	return r.resolve(host, true)
+}
+
+// resolve looks the token up; withEnv says whether LAZYGH_TOKEN may be used for host.
+func (r Resolver) resolve(host string, withEnv bool) (Credentials, error) {
+	if withEnv && r.Getenv != nil {
 		if v := strings.TrimSpace(r.Getenv(EnvVar)); v != "" {
 			return Credentials{Host: host, Token: NewToken(v), Source: EnvVar}, nil
 		}
@@ -76,6 +84,9 @@ func (r Resolver) Resolve(host string) (Credentials, error) {
 		if v, source := r.GHToken(host); strings.TrimSpace(v) != "" {
 			return Credentials{Host: host, Token: NewToken(strings.TrimSpace(v)), Source: source}, nil
 		}
+	}
+	if !withEnv {
+		return Credentials{}, fmt.Errorf("%w for %s: run `gh auth login --hostname %s`", ErrNoToken, host, host)
 	}
 	return Credentials{}, fmt.Errorf("%w for %s: run `gh auth login --hostname %s` or set %s", ErrNoToken, host, host, EnvVar)
 }

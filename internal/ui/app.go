@@ -23,6 +23,7 @@ const (
 	screenRuns
 	screenJobs
 	screenLog
+	screenCtx
 )
 
 const (
@@ -52,6 +53,10 @@ type App struct {
 	runsBack     screenID
 	jobs         jobsModel
 	log          logModel
+	ctx          ctxModel
+	ctxBack      screenID
+	// next is the context chosen with :ctx; the program quits so main can start it.
+	next *Switch
 
 	commandMode bool
 	command     textinput.Model
@@ -66,7 +71,7 @@ type App struct {
 func New(deps Deps, version string) App {
 	cmd := textinput.New()
 	cmd.Prompt = ":"
-	cmd.Placeholder = "inbox, prs, runs [owner/repo], quit"
+	cmd.Placeholder = "inbox, prs, runs [owner/repo], ctx [host], quit"
 	cmd.CharLimit = 160
 	filter := textinput.New()
 	filter.Prompt = "/"
@@ -82,7 +87,16 @@ func New(deps Deps, version string) App {
 	}
 	a.inbox = newInbox(deps).resize(a.bodyHeight())
 	a.prs = newPRs(deps).resize(a.bodyHeight())
+	a.ctx = newContexts(deps).resize(a.bodyHeight())
 	return a
+}
+
+// Next returns the context chosen with :ctx when the program quit to switch to it.
+func (a App) Next() (Switch, bool) {
+	if a.next == nil {
+		return Switch{}, false
+	}
+	return *a.next, true
 }
 
 func (a App) Init() tea.Cmd {
@@ -113,6 +127,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.runs = a.runs.resize(a.bodyHeight())
 		a.jobs = a.jobs.resize(a.bodyHeight())
 		a.log = a.log.resize(a.bodyHeight())
+		a.ctx = a.ctx.resize(a.bodyHeight())
 		return a, nil
 	case viewerLoadedMsg:
 		return a.handleViewer(msg)
@@ -173,6 +188,12 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.review.load()
 	case closeReviewMsg:
 		return a.closeReview(msg)
+	case ctxHostsMsg:
+		var cmd tea.Cmd
+		a.ctx, cmd = a.ctx.Update(msg)
+		return a, cmd
+	case ctxConnectedMsg:
+		return a.handleConnected(msg)
 	case rerunDoneMsg:
 		return a.handleRerunDone(msg)
 	case tea.KeyPressMsg:
@@ -306,6 +327,9 @@ func (a App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case screenLog:
 			a.screen = screenJobs
 			return a, nil
+		case screenCtx:
+			a.screen = a.ctxBack
+			return a, nil
 		}
 	}
 	return a.updateScreen(msg)
@@ -327,6 +351,8 @@ func (a App) updateScreen(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.jobs, cmd = a.jobs.Update(msg)
 	case screenLog:
 		a.log, cmd = a.log.Update(msg)
+	case screenCtx:
+		a.ctx, cmd = a.ctx.Update(msg)
 	}
 	return a, cmd
 }
@@ -494,13 +520,15 @@ func (a App) runCommand(input string) (tea.Model, tea.Cmd) {
 		return a, nil
 	case "runs", "actions":
 		return a.openRuns(arg)
+	case "ctx", "context", "contexts":
+		return a.openContexts(arg)
 	}
 	target, ok := map[string]screenID{
 		"inbox": screenInbox, "notifications": screenInbox, "notif": screenInbox, "n": screenInbox,
 		"prs": screenPRs, "pr": screenPRs, "pulls": screenPRs, "p": screenPRs,
 	}[name]
 	if !ok {
-		a.status, a.statusErr = fmt.Sprintf("unknown command %q; try inbox, prs, runs or quit", theme.Sanitize(name)), true
+		a.status, a.statusErr = fmt.Sprintf("unknown command %q; try inbox, prs, runs, ctx or quit", theme.Sanitize(name)), true
 		return a, nil
 	}
 	if a.pendingDraft() {
@@ -563,6 +591,58 @@ func (a App) runsTargetFor(arg string) (runsTarget, error) {
 	return runsTarget{}, errors.New("nothing selected; use :runs owner/repo")
 }
 
+// openContexts shows the hosts to switch to, or with a host argument switches to it right away
+// (AUTH-FR-06). Switching restarts every screen, so an unsent review blocks it.
+func (a App) openContexts(arg string) (tea.Model, tea.Cmd) {
+	if a.deps.Contexts == nil {
+		a.status, a.statusErr = "switching hosts isn't available", true
+		return a, nil
+	}
+	if a.pendingDraft() {
+		a.status, a.statusErr = pendingReviewStatus, true
+		return a, nil
+	}
+	host, err := auth.ParseHost(arg)
+	if err != nil {
+		a.status, a.statusErr = err.Error()+"; use :ctx host", true
+		return a, nil
+	}
+	if a.screen != screenCtx {
+		a.ctxBack = a.screen
+		if a.screen == screenReview {
+			a.ctxBack = a.back
+		}
+	}
+	a.hasReview, a.screen, a.status = false, screenCtx, ""
+	cmds := []tea.Cmd{a.ctx.load()}
+	switch host {
+	case "":
+	case a.deps.Host:
+		cmds = append(cmds, infoStatus("already on "+host))
+	default:
+		var cmd tea.Cmd
+		a.ctx, cmd = a.ctx.connect(host)
+		cmds = append(cmds, cmd)
+	}
+	return a, tea.Batch(cmds...)
+}
+
+// handleConnected quits the program to start over on the chosen host, or reports why it
+// couldn't be used. The resolution error names the host and the fix, never a token.
+func (a App) handleConnected(msg ctxConnectedMsg) (tea.Model, tea.Cmd) {
+	a.ctx, _ = a.ctx.Update(msg)
+	if msg.err != nil {
+		a.status, a.statusErr = "switch to "+msg.host+": "+errorText(msg.err), true
+		return a, nil
+	}
+	if a.pendingDraft() {
+		a.status, a.statusErr = pendingReviewStatus, true
+		return a, nil
+	}
+	a.next = &Switch{Host: msg.host, Client: msg.client}
+	return a, tea.Quit
+}
+
 // ---------- view ----------
 
 func (a App) View() tea.View {
@@ -601,6 +681,8 @@ func (a App) screenView(height int) string {
 		return a.jobs.View(a.width, height)
 	case screenLog:
 		return a.log.View(a.width, height)
+	case screenCtx:
+		return a.ctx.View(a.width, height)
 	default:
 		return a.inbox.View(a.width, height)
 	}
@@ -618,6 +700,8 @@ func (a App) currentHints() []theme.Hint {
 		return a.jobs.Hints()
 	case screenLog:
 		return a.log.Hints()
+	case screenCtx:
+		return a.ctx.Hints()
 	default:
 		return a.inbox.Hints()
 	}
@@ -707,6 +791,8 @@ func (a App) crumbFor(screen screenID) string {
 	switch screen {
 	case screenPRs:
 		return "<prs>"
+	case screenCtx:
+		return "<ctx>"
 	case screenReview:
 		parent := "<inbox>"
 		if a.back == screenPRs {
@@ -726,6 +812,7 @@ func (a App) helpView(height int) string {
 	lines = append(lines, "", " "+theme.Bold.Render("Everywhere"), "")
 	for _, h := range []theme.Hint{
 		{Key: ":inbox", Desc: "notifications"}, {Key: ":prs", Desc: "pull requests"}, {Key: ":runs", Desc: "workflow runs of the selection or owner/repo"},
+		{Key: ":ctx", Desc: "switch GitHub host"},
 		{Key: "/", Desc: "filter lists; esc clears"}, {Key: "j/k ↑/↓", Desc: "move"}, {Key: "g/G", Desc: "top/bottom"},
 		{Key: "ctrl+d/u", Desc: "half page"}, {Key: "esc", Desc: "back"}, {Key: "?", Desc: "close help"}, {Key: "q :q", Desc: "quit (:q! even with a pending review)"}, {Key: "ctrl+c", Desc: "exit"},
 	} {

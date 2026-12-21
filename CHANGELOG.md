@@ -52,6 +52,10 @@ All notable changes to this project are documented here. The format follows
   for every new line in it. The range stays inside one hunk and may run from removed to new
   lines; the draft's preview names its lines, and `esc` cancels the selection (REV-FR-06, #32).
 
+- `:ctx` lists the hosts the GitHub CLI is logged in to and switches lazygh to the chosen one;
+  `:ctx host` switches directly. `LAZYGH_TOKEN` is never sent to a host other than the one
+  lazygh started on, and a pending review blocks the switch (AUTH-FR-06).
+
 ### Fixed
 
 - A delayed close from a review you already left can no longer close a review opened since
